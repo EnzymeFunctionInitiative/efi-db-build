@@ -1,0 +1,12 @@
+ID   A0A001_TEST             Unreviewed;       10 AA.
+AC   A0A001;
+OX   NCBI_TaxID=562;
+DE   SubName: Full=Test hydrolase & co;
+DE   Flags: Fragment;
+DE   EC=3.1.1.1;
+OS   Escherichia coli.
+GN   Name=yabA;
+DR   Proteomes; UP000000625; Chromosome.
+DR   Proteomes; UP000000318; Chromosome.
+DR   Proteomes; UP000000318; Plasmid pTEST.
+//

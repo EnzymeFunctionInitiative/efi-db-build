@@ -221,3 +221,24 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Data
+*.fasta
+*.fa
+*.faa
+*.fna
+*.gz
+*.xml
+*.parquet
+slurm-*.out
+slurm-*.err
+
+# Keep tiny synthetic test fixtures tracked
+!tests/fixtures/**
+
+# Nextflow
+.nextflow/
+.nextflow.log*
+work/
+results/
+

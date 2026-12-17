@@ -1,0 +1,7 @@
+ID   P00001_TEST             Reviewed;         10 AA.
+AC   P00001;
+OX   NCBI_TaxID=562;
+DE   RecName: Full=Test kinase;
+OS   Escherichia coli.
+DR   Proteomes; UP000000625; Chromosome.
+//

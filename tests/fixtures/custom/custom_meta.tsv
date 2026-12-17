@@ -1,0 +1,3 @@
+accession	reviewed	is_fragment	tax_id	description	organism	ec_numbers	project_tags	assay_score
+PROP_ENZYME_00000001	1	0	0	Hydrolase & <tag>	Proprietary sp.	3.1.1.1	screenA;hits	8.4
+PROP_ENZYME_00000002	0	0	0	Transferase	Proprietary sp.	2.1.1.1	screenA	3.2

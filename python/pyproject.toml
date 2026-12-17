@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "efi-db-build"
+version = "0.1.0"
+description = "Streaming Python tools for the EFI database build Nextflow pipeline"
+readme = "../README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+fast = ["lxml>=4.9", "orjson>=3.9"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+efi-parse-taxonomy = "efi_db_build.parse_taxonomy:main"
+efi-filter-idmapping = "efi_db_build.filter_idmapping:main"
+efi-parse-annotations = "efi_db_build.parse_annotations:main"
+efi-extract-proteomes = "efi_db_build.extract_proteomes:main"
+efi-ingest-custom-annotations = "efi_db_build.ingest_custom_annotations:main"
+efi-parse-match-complete = "efi_db_build.parse_match_complete:main"
+efi-parse-uniref = "efi_db_build.parse_uniref:main"
+efi-merge-uniref = "efi_db_build.merge_uniref:main"
+efi-filter-fasta-fragments = "efi_db_build.filter_fasta_fragments:main"
+efi-count-families = "efi_db_build.count_families:main"
+efi-build-family-info = "efi_db_build.build_family_info:main"
+efi-split-fasta = "efi_db_build.split_fasta:main"
+efi-generate-sql = "efi_db_build.generate_sql:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

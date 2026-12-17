@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<UniRef50 xmlns="http://uniprot.org/uniref">
+  <entry id="UniRef50_P00001">
+    <representativeMember>
+      <dbReference type="UniProtKB ID" id="P00001_TEST">
+        <property type="UniProtKB accession" value="P00001"/>
+      </dbReference>
+      <sequence length="10">ACDEFGHIKL</sequence>
+    </representativeMember>
+    <member>
+      <dbReference type="UniProtKB ID" id="A0A001_TEST">
+        <property type="UniProtKB accession" value="A0A001"/>
+      </dbReference>
+    </member>
+  </entry>
+</UniRef50>
