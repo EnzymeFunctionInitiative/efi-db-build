@@ -1,7 +1,7 @@
 process INGEST_CUSTOM_ANNOTATIONS {
     tag "${params.dataset_mode}"
     label 'py_medium'
-    publishDir "${params.outdir}/output", mode: params.publish_mode, pattern: "{annotations.tab,metadata_schema.tab,dataset_info.tab}"
+    publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "{annotations.tab,metadata_schema.tab,dataset_info.tab}"
 
     input:
     path custom_fastas

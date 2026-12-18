@@ -2,7 +2,7 @@ process SEQDB_BLAST_LEGACY {
     tag "${prefix}"
     label 'seqdb'
     label 'blast_legacy'
-    publishDir "${params.outdir}/blastdb", mode: params.publish_mode
+    publishDir "${params.output_dir}/blastdb", mode: params.publish_mode
 
     input:
     tuple val(prefix), path(fasta_file)

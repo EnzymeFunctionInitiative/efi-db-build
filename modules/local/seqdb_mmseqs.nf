@@ -2,7 +2,7 @@ process SEQDB_MMSEQS {
     tag "${prefix}"
     label 'seqdb_mt'
     label 'mmseqs'
-    publishDir "${params.outdir}/mmseqsdb", mode: params.publish_mode
+    publishDir "${params.output_dir}/mmseqsdb", mode: params.publish_mode
 
     input:
     tuple val(prefix), path(fasta_file)

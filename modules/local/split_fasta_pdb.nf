@@ -1,7 +1,7 @@
 process SPLIT_FASTA_PDB {
     tag "pdb_split"
     label 'py_medium'
-    publishDir "${params.outdir}/pdbblast", mode: params.publish_mode
+    publishDir "${params.output_dir}/pdbblast", mode: params.publish_mode
 
     input:
     path fasta_file

@@ -1,7 +1,7 @@
 process PARSE_MATCH_COMPLETE {
     tag "match_complete"
     label 'py_xml'
-    publishDir "${params.outdir}/output", mode: params.publish_mode, pattern: "*.tab"
+    publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "*.tab"
 
     input:
     path match_xml

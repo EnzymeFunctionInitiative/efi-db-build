@@ -1,8 +1,8 @@
 process GENERATE_SQL {
     tag "generate_sql"
     label 'py_light'
-    publishDir "${params.outdir}/sql", mode: params.publish_mode, pattern: "*.sql"
-    publishDir "${params.outdir}/output", mode: params.publish_mode, pattern: "colors.tab"
+    publishDir "${params.output_dir}/sql", mode: params.publish_mode, pattern: "*.sql"
+    publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "colors.tab"
 
     input:
     path output_tabs, stageAs: 'staged_output/*'
@@ -24,7 +24,7 @@ process GENERATE_SQL {
             --schema "${schema_file}" \\
             --output mysql-createDbAndImportData.sql \\
             --db-type mysql \\
-            --data-dir "${params.sql_data_dir}" \\
+            --data-dir "${params.sql_output_dir}" \\
             --output-dir staged_output \\
             --sql-family-tables "${params.sql_family_tables}" \\
             --accession-max-len ${params.accession_max_len} \\
@@ -36,7 +36,7 @@ process GENERATE_SQL {
             --schema "${schema_file}" \\
             --output sqlite-createDbAndImportData.sql \\
             --db-type sqlite \\
-            --data-dir "${params.sql_data_dir}" \\
+            --data-dir "${params.sql_output_dir}" \\
             --output-dir staged_output \\
             --sql-family-tables "${params.sql_family_tables}" \\
             --accession-max-len ${params.accession_max_len} \\

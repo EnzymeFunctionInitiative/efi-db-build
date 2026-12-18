@@ -1,7 +1,7 @@
 process FILTER_IDMAPPING {
     tag "idmapping"
     label 'py_light'
-    publishDir "${params.outdir}/output", mode: params.publish_mode
+    publishDir "${params.output_dir}/output", mode: params.publish_mode
 
     input:
     path idmapping_dat

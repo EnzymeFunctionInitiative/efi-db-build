@@ -2,7 +2,7 @@ process SEQDB_BLAST_PLUS {
     tag "${prefix}"
     label 'seqdb'
     label 'blast_plus'
-    publishDir "${params.outdir}/blastplusdb", mode: params.publish_mode
+    publishDir "${params.output_dir}/blastplusdb", mode: params.publish_mode
 
     input:
     tuple val(prefix), path(fasta_file)

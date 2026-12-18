@@ -2,7 +2,7 @@ process SEQDB_DIAMOND {
     tag "${prefix}"
     label 'seqdb_mt'
     label 'diamond'
-    publishDir "${params.outdir}/diamonddb", mode: params.publish_mode
+    publishDir "${params.output_dir}/diamonddb", mode: params.publish_mode
 
     input:
     tuple val(prefix), path(fasta_file)

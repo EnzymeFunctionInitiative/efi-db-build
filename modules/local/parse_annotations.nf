@@ -1,7 +1,7 @@
 process PARSE_ANNOTATIONS {
     tag "annotations"
     label 'py_medium'
-    publishDir "${params.outdir}/output", mode: params.publish_mode, pattern: "{annotations,proteomes}.tab"
+    publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "{annotations,proteomes}.tab"
 
     input:
     path dat_files

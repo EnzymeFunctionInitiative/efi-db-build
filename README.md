@@ -10,33 +10,47 @@ Nextflow DSL2 (`>=24.04.0`) + Python (`>=3.10`) database build pipeline for the 
 - **Read-only, bounded-memory streaming:** Processes `.gz` or uncompressed inputs directly via streaming XML `iterparse` (`taxonomy.xml`, `uniref50/90.xml`, `match_complete.xml`) and external `LC_ALL=C sort` joins (`merge_uniref`, `count_families`), eliminating `chop_uniref_xml.pl` and multi-hundred-GB `combined.dat` copies.
 - **Dual family table generation:** Single streaming pass over `match_complete.xml` emits both legacy per-DB tables (`PFAM.tab`, `INTERPRO.tab`, `NCBIFAM.tab`, `CATHGENE3D.tab`, `SSF.tab`) and the unified 5-column `family_accession.tab` + `interpro_meta.tab` + `match_names.tsv`.
 - **Parameterized `family_info.tab`:** Controlled via `--family_info_dbs` (default `PFAM,INTERPRO,NCBIFAM`; extensible to `SSF,CATHGENE3D`, etc.) with automatic metadata resolution (`external meta -> match_names.tsv -> ID`).
-- **Pluggable, version-agnostic sequence DB backends:** `--seqdb_backends` toggles `blast_legacy` (`formatdb`), `blast_plus` (`makeblastdb`), `diamond` (`diamond makedb`), and `mmseqs` (`mmseqs createdb`), configured via `-profile lmod` or `-profile apptainer`.
+- **Pluggable, environment-agnostic sequence DB backends:** `--seqdb_backends` toggles `blast_legacy` (`formatdb`), `blast_plus` (`makeblastdb`), `diamond` (`diamond makedb`), and `mmseqs` (`mmseqs createdb`). All required binaries are expected on `PATH` (or via `-profile apptainer`).
 - **Custom & proprietary database support:** `--dataset_mode uniprot|custom|hybrid` with `schemas/metadata_schema.example.json`, parameterized `--accession_max_len`, `--id_parser`, toggleable subworkflows (`--enable_taxonomy`, `--enable_idmapping`, `--enable_uniref`, `--enable_families`), and self-describing `metadata_schema.tab` / `dataset_info.tab` SQL tables.
 - **Reproducible `proteomes.tab`:** The `proteome` table (`proteome_id`, `uniprot_id`) is rebuilt every release from UniProt `DR   Proteomes;` lines in the same pass that writes `annotations.tab` (`--enable_proteomes`, default `true`). The legacy build only had a one-off June 2025 snapshot with no build script. For legacy builds, `bin/efi_extract_proteomes.py --dat <uniprot_sprot.dat> <uniprot_trembl.dat> --output proteomes.tab` produces the same file on its own (run it under Slurm, because it reads the full TrEMBL `.dat`).
 
 ## Quickstart
 
-### 1. Standard UniProt + InterPro Build (Slurm + Lmod)
+### Environment Setup (`env.sh`)
+
+The pipeline does not load environment modules (`module load`) internally and expects dependencies (`nextflow >= 24.04.0`, `python3 >= 3.10`, plus whichever sequence DB tools are enabled in `--seqdb_backends`: `formatdb`, `makeblastdb`, `diamond`, `mmseqs`) to be available on `PATH`.
+
+Copy [env.sh.example](env.sh.example) to `env.sh` (gitignored), customize it for your cluster or workstation, and source it before running Nextflow:
 
 ```bash
-nextflow run main.nf -profile slurm,lmod \
+cp env.sh.example env.sh
+# edit env.sh with your site's module load / PATH commands
+source env.sh
+```
+
+On Slurm clusters where compute nodes do not inherit login-node modules, pass a small local config containing `process.beforeScript = 'source /path/to/env.sh'` via `-c local.config`, or run with `-profile slurm,apptainer`.
+
+### 1. Standard UniProt + InterPro Build (Slurm)
+
+```bash
+source env.sh
+nextflow run main.nf -profile slurm \
   --input_dir /path/to/raw_inputs \
-  --outdir /path/to/efi_release \
-  --sql_data_dir /path/to/efi_release/output
+  --output_dir /path/to/efi_release \
+  --sql_output_dir /path/to/efi_release/output
 ```
 
 Optional overrides:
 - Include `SSF` and `CATHGENE3D` in `family_info.tab` and SQL:
   `--family_info_dbs PFAM,INTERPRO,NCBIFAM,SSF,CATHGENE3D --sql_family_tables PFAM,INTERPRO,NCBIFAM,SSF,CATHGENE3D`
-- Override module names without editing code:
-  `--mod_python Python/3.10.1-IGB-gcc-8.2.0 --mod_diamond DIAMOND --mod_mmseqs MMseqs2`
-- Use Apptainer containers instead of Lmod:
+- Use Apptainer containers instead of host `PATH` binaries:
   `-profile slurm,apptainer`
 
 ### 2. Custom / Proprietary Dataset Build
 
 ```bash
-nextflow run main.nf -profile slurm,lmod \
+source env.sh
+nextflow run main.nf -profile slurm \
   --dataset_mode custom \
   --dataset_name proprietary_enzymes \
   --custom_fasta /path/to/sequences.fasta.gz \
@@ -50,7 +64,7 @@ nextflow run main.nf -profile slurm,lmod \
   --enable_uniref false \
   --enable_families false \
   --seqdb_backends blast_plus,diamond,mmseqs \
-  --outdir /path/to/custom_release
+  --output_dir /path/to/custom_release
 ```
 
 ## Legacy Bug Fixes (`# LEGACY_FIX:`)

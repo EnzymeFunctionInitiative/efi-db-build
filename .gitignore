@@ -242,3 +242,6 @@ slurm-*.err
 work/
 results/
 
+# Local environment script
+env.sh
+

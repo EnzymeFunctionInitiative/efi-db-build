@@ -1,7 +1,7 @@
 process MERGE_UNIREF {
     tag "merge_uniref"
     label 'py_medium'
-    publishDir "${params.outdir}/output", mode: params.publish_mode
+    publishDir "${params.output_dir}/output", mode: params.publish_mode
 
     input:
     path ur50_tab
