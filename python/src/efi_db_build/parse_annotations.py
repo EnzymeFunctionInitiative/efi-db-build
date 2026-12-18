@@ -10,6 +10,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from Bio import SwissProt
 
+from .annotations import AnnotationField, DEFAULT_ANNOTATION_SCHEMA, MetadataSchema, get_schema
 from .extract_proteomes import write_proteome_rows
 from .io_utils import json_dumps_canonical, open_text_read, open_text_write, xgmml_sanitize
 from .kv_store import LmdbKVStore
@@ -41,30 +42,20 @@ _CC_XREF_ITEM_RE = re.compile(r",\s+")
 _CC_RHEA_CLEAN_RE = re.compile(r"[\s;]+")
 _NON_DIGIT_RE = re.compile(r"\D")
 
-_PASSTHROUGH_DRS = frozenset({"pdb", "cazy", "kegg", "string", "patric", "proteomes"})
+_PASSTHROUGH_DRS: dict[str, AnnotationField] = {
+    "pdb": AnnotationField.PDB,
+    "cazy": AnnotationField.CAZY,
+    "kegg": AnnotationField.KEGG,
+    "string": AnnotationField.STRING,
+    "patric": AnnotationField.PATRIC,
+    "proteomes": AnnotationField.PROTEOMES,
+}
 
 # Ordered list matching legacy EFI::Annotations::get_annotation_fields()
 # # LEGACY_FIX: duplicate-taxonomy-id-removed — EFI::Annotations.pm listed
 # taxonomy_id twice; here it is a single canonical primary column.
 ANNOTATION_JSON_FIELDS: list[tuple[str, str, str]] = [
-    ("organism", "o", "str"),
-    ("description", "d", "str"),
-    ("reviewed_description", "spd", "str"),
-    ("gn_gene", "gn", "str"),
-    ("pdb", "pdb", "array"),
-    ("ec_code", "ec", "str"),
-    ("brenda", "br", "array"),
-    ("cazy", "ca", "array"),
-    ("go", "go", "array"),
-    ("kegg", "ke", "array"),
-    ("patric", "pa", "array"),
-    ("proteomes", "pr", "array"),
-    ("string", "st", "array"),
-    ("hmp_site", "hs", "str"),
-    ("hmp_oxygen", "ho", "str"),
-    ("gdna", "gd", "str"),
-    ("rhea", "rh", "array"),
-    ("alphafold", "af", "str"),
+    (f.name, f.short_name, f.value_type.value) for f in DEFAULT_ANNOTATION_SCHEMA.fields
 ]
 
 
@@ -269,35 +260,36 @@ def _extract_rhea_from_comments(comments: list[str]) -> list[str]:
 
 def _extract_cross_references(
     cross_references: list[tuple[str, ...]],
-) -> dict[str, list[str]]:
+) -> dict[AnnotationField, list[str]]:
     """Collect EFI-relevant DB cross-references from Bio.SwissProt DR tuples."""
-    dr_lists: dict[str, list[str]] = {
-        "pdb": [],
-        "cazy": [],
-        "kegg": [],
-        "string": [],
-        "brenda": [],
-        "patric": [],
-        "proteomes": [],
-        "go": [],
+    dr_lists: dict[AnnotationField, list[str]] = {
+        AnnotationField.PDB: [],
+        AnnotationField.CAZY: [],
+        AnnotationField.KEGG: [],
+        AnnotationField.STRING: [],
+        AnnotationField.BRENDA: [],
+        AnnotationField.PATRIC: [],
+        AnnotationField.PROTEOMES: [],
+        AnnotationField.GO: [],
     }
     for xref in cross_references:
         if len(xref) < 2:
             continue
         dr_type = xref[0].lower()
         keyval = xref[1].rstrip(".; ")
-        if dr_type in _PASSTHROUGH_DRS:
-            dr_lists[dr_type].append(xgmml_sanitize(keyval))
+        passthrough_field = _PASSTHROUGH_DRS.get(dr_type)
+        if passthrough_field is not None:
+            dr_lists[passthrough_field].append(xgmml_sanitize(keyval))
         elif dr_type == "brenda":
             extra = "; ".join(part.rstrip(".; ") for part in xref[2:] if part)
             entry = f"{keyval} {extra}" if extra else keyval
-            dr_lists["brenda"].append(xgmml_sanitize(entry))
+            dr_lists[AnnotationField.BRENDA].append(xgmml_sanitize(entry))
         elif dr_type == "go" and len(xref) >= 3:
             term_raw = xref[2]
             if term_raw.startswith("F:"):
                 digits = _NON_DIGIT_RE.sub("", keyval)
                 term = term_raw[2:].replace(",", " ")
-                dr_lists["go"].append(xgmml_sanitize(f"{digits} {term}"))
+                dr_lists[AnnotationField.GO].append(xgmml_sanitize(f"{digits} {term}"))
     return dr_lists
 
 
@@ -311,6 +303,7 @@ def format_annotation_record(
     omit_zero_gdna: bool,
     metadata_format: str,
     strip_ec_evidence: bool,
+    schema: MetadataSchema | None = None,
 ) -> tuple[str, int, str, list[str]]:
     """Format one ``SwissProt.Record`` into ``(tsv_line, is_fragment, acc_id, proteome_ids)``."""
     acc_id = rec.accessions[0] if rec.accessions else ""
@@ -337,46 +330,36 @@ def format_annotation_record(
     ec_joined = "; ".join(ec_list)
 
     meta_values: dict[str, object] = {
-        "organism": organism,
-        "description": desc,
-        "reviewed_description": "",
-        "gn_gene": gn_gene,
-        "pdb": dr_lists["pdb"],
-        "ec_code": ec_joined,
-        "brenda": dr_lists["brenda"],
-        "cazy": dr_lists["cazy"],
-        "go": dr_lists["go"],
-        "kegg": dr_lists["kegg"],
-        "patric": dr_lists["patric"],
-        "proteomes": dr_lists["proteomes"],
-        "string": dr_lists["string"],
-        "hmp_site": hmp_site,
-        "hmp_oxygen": hmp_oxygen,
-        "gdna": gdna,
-        "rhea": rhea,
-        "alphafold": alphafold,
+        AnnotationField.ORGANISM: organism,
+        AnnotationField.DESCRIPTION: desc,
+        AnnotationField.REVIEWED_DESCRIPTION: "",
+        AnnotationField.GN_GENE: gn_gene,
+        AnnotationField.PDB: dr_lists[AnnotationField.PDB],
+        AnnotationField.EC_CODE: ec_joined,
+        AnnotationField.BRENDA: dr_lists[AnnotationField.BRENDA],
+        AnnotationField.CAZY: dr_lists[AnnotationField.CAZY],
+        AnnotationField.GO: dr_lists[AnnotationField.GO],
+        AnnotationField.KEGG: dr_lists[AnnotationField.KEGG],
+        AnnotationField.PATRIC: dr_lists[AnnotationField.PATRIC],
+        AnnotationField.PROTEOMES: dr_lists[AnnotationField.PROTEOMES],
+        AnnotationField.STRING: dr_lists[AnnotationField.STRING],
+        AnnotationField.HMP_SITE: hmp_site,
+        AnnotationField.HMP_OXYGEN: hmp_oxygen,
+        AnnotationField.GDNA: gdna,
+        AnnotationField.RHEA: rhea,
+        AnnotationField.ALPHAFOLD: alphafold,
     }
 
-    json_row: dict[str, str] = {}
-    tab_row: list[str] = []
-    for name, short_name, ftype in ANNOTATION_JSON_FIELDS:
-        raw_val = meta_values[name]
-        if ftype == "array":
-            val = ",".join(raw_val)  # type: ignore[arg-type]
-        else:
-            val = str(raw_val)
-        key = short_name if pack_json else name
-
-        # # LEGACY_FIX: explicit-pack-json-omit-zero-gdna — Perl treated "0"
-        # as falsy and omitted gdna="0" under --pack-json. Make that explicit
-        # via omit_zero_gdna rather than relying on accidental falsiness.
-        if pack_json:
-            if val and not (omit_zero_gdna and name == "gdna" and val == "0"):
-                json_row[key] = val
-        else:
-            json_row[key] = val
-        if metadata_format != "json":
-            tab_row.append(val)
+    active_schema = schema if schema is not None else DEFAULT_ANNOTATION_SCHEMA
+    # # LEGACY_FIX: explicit-pack-json-omit-zero-gdna — Perl treated "0"
+    # as falsy and omitted gdna="0" under --pack-json. Control that explicitly
+    # via allow_omit_zero rather than relying on accidental falsiness.
+    json_row, tab_row = active_schema.encode_row(
+        meta_values,
+        pack_json=pack_json,
+        include_tab=(metadata_format != "json"),
+        allow_omit_zero=omit_zero_gdna,
+    )
 
     base = [
         acc_id,
@@ -390,7 +373,7 @@ def format_annotation_record(
     else:
         base.extend(tab_row)
 
-    return "\t".join(base), is_frag, acc_id, dr_lists["proteomes"]
+    return "\t".join(base), is_frag, acc_id, dr_lists[AnnotationField.PROTEOMES]
 
 
 def parse_uniprot_dat(
@@ -405,8 +388,17 @@ def parse_uniprot_dat(
     pack_json: bool = True,
     omit_zero_gdna: bool = True,
     strip_ec_evidence: bool = True,
+    schema: MetadataSchema | None = None,
+    schema_overlay: str | Path | None = None,
 ) -> int:
     """Stream one or more UniProt .dat[.gz] files into annotations.tab."""
+    if schema is not None:
+        active_schema = schema
+    elif schema_overlay is not None:
+        active_schema = get_schema(overlay_path=schema_overlay)
+    else:
+        active_schema = DEFAULT_ANNOTATION_SCHEMA
+
     hmp_map = load_hmp(hmp_path) if hmp_path else {}
     gdna_set = load_gdna(gdna_path) if gdna_path else set()
 
@@ -441,6 +433,7 @@ def parse_uniprot_dat(
                 omit_zero_gdna=omit_zero_gdna,
                 metadata_format=metadata_format,
                 strip_ec_evidence=strip_ec_evidence,
+                schema=active_schema,
             )
             out_fh.write(line_out + "\n")
             if frag_fh is not None and is_frag and acc:
@@ -467,6 +460,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--alphafold", help="Optional AlphaFold accession_ids.csv")
     parser.add_argument("--hmp", help="Optional HMP metadata TSV")
     parser.add_argument("--gdna", help="Optional gDNA taxId list")
+    parser.add_argument("--schema-overlay", help="Optional YAML/JSON annotation schema overlay file")
     parser.add_argument("--metadata-format", choices=["json", "tab"], default="json")
     parser.add_argument("--pack-json", action="store_true", help="Omit empty keys and use short JSON keys")
     parser.add_argument(
@@ -496,6 +490,7 @@ def main(argv: list[str] | None = None) -> int:
         pack_json=args.pack_json,
         omit_zero_gdna=not args.keep_zero_gdna,
         strip_ec_evidence=not args.keep_ec_evidence,
+        schema_overlay=args.schema_overlay,
     )
     return 0
 
