@@ -6,9 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "efi-db-build"
 version = "0.1.0"
 description = "Streaming Python tools for the EFI database build Nextflow pipeline"
-readme = "../README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "biopython>=1.80",
+    "lmdb>=1.4",
+]
 
 [project.optional-dependencies]
 fast = ["lxml>=4.9", "orjson>=3.9"]

@@ -116,6 +116,55 @@ class TestParseAnnotations(unittest.TestCase):
             self.assertEqual(frag_list.read_text(encoding="utf-8").splitlines(), ["A0A001"])
             self.assertEqual(prot_tab.read_text(encoding="utf-8").splitlines(), ["UP000000625\tA0A001"])
 
+    def test_alphafold_v6_numeric_duplicates_brenda_and_gn_fallback(self) -> None:
+        sample = """\
+ID   A0AA47_TEST             Unreviewed;       221 AA.
+AC   A0AA47KVD5;
+OX   NCBI_TaxID=9606;
+DE   SubName: Full=Test hydrolase;
+OS   Homo sapiens (Human).
+GN   ORFNames=LOC123_45 {ECO:0000313|EMBL:AAA00001.1};
+DR   BRENDA; 3.1.1.1; 123.
+//
+ID   P99999_TEST             Reviewed;         100 AA.
+AC   P99999;
+OX   NCBI_TaxID=9606;
+DE   RecName: Full=Duplicate AF protein;
+OS   Homo sapiens.
+GN   Synonyms=alt1, alt2; OrderedLocusNames=OL1;
+//
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            dat_p = td_p / "test.dat"
+            dat_p.write_text(sample, encoding="utf-8")
+            af_p = td_p / "accession_ids.csv"
+            af_p.write_bytes(
+                (
+                    "P99999,1,100,AF-P99999-F1,4\r\n"
+                    "A0AA47KVD5,1,221,AF-0000000365842984,1\r\n"
+                    "P99999,1,100,AF-P99999-F2,4\r\n"
+                ).encode("utf-8")
+            )
+            out_tab = td_p / "annotations.tab"
+            count = parse_uniprot_dat(
+                dat_paths=[dat_p],
+                output_path=out_tab,
+                alphafold_path=af_p,
+                pack_json=True,
+            )
+            self.assertEqual(count, 2)
+            rows = [line.split("\t") for line in out_tab.read_text(encoding="utf-8").splitlines()]
+            m1 = json.loads(rows[0][5])
+            self.assertEqual(m1["af"], "AF-0000000365842984")
+            self.assertEqual(m1["gn"], "LOC123_45")
+            self.assertEqual(m1["br"], "3.1.1.1 123")
+            self.assertEqual(m1["o"], "Homo sapiens")
+
+            m2 = json.loads(rows[1][5])
+            self.assertEqual(m2["af"], "AF-P99999-F2")
+            self.assertEqual(m2["gn"], "alt1")
+
 
 if __name__ == "__main__":
     unittest.main()

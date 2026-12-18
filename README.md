@@ -7,7 +7,7 @@ Nextflow DSL2 (`>=24.04.0`) + Python (`>=3.10`) database build pipeline for the 
 ## Key Features
 
 - **Nextflow 24.04 compatible:** Uses classic DSL2 and standard process-level `publishDir` (`--publish_mode link` default for zero-copy same-filesystem publishing that survives `work/` cleanup).
-- **Read-only, bounded-memory streaming:** Processes `.gz` or uncompressed inputs directly via streaming XML `iterparse` (`taxonomy.xml`, `uniref50/90.xml`, `match_complete.xml`) and external `LC_ALL=C sort` joins (`merge_uniref`, `count_families`), eliminating `chop_uniref_xml.pl` and multi-hundred-GB `combined.dat` copies.
+- **Read-only, bounded-memory streaming:** Processes `.gz` or uncompressed inputs directly via tag-filtered `Bio.SwissProt` parsing (`annotations.tab` + LMDB-indexed AlphaFold lookups in `LmdbKVStore`), streaming XML `iterparse` (`taxonomy.xml`, `uniref50/90.xml`, `match_complete.xml`), and external `LC_ALL=C sort` joins (`merge_uniref`, `count_families`), eliminating `chop_uniref_xml.pl` and multi-hundred-GB `combined.dat` copies.
 - **Dual family table generation:** Single streaming pass over `match_complete.xml` emits both legacy per-DB tables (`PFAM.tab`, `INTERPRO.tab`, `NCBIFAM.tab`, `CATHGENE3D.tab`, `SSF.tab`) and the unified 5-column `family_accession.tab` + `interpro_meta.tab` + `match_names.tsv`.
 - **Parameterized `family_info.tab`:** Controlled via `--family_info_dbs` (default `PFAM,INTERPRO,NCBIFAM`; extensible to `SSF,CATHGENE3D`, etc.) with automatic metadata resolution (`external meta -> match_names.tsv -> ID`).
 - **Pluggable, environment-agnostic sequence DB backends:** `--seqdb_backends` toggles `blast_legacy` (`formatdb`), `blast_plus` (`makeblastdb`), `diamond` (`diamond makedb`), and `mmseqs` (`mmseqs createdb`). All required binaries are expected on `PATH` (or via `-profile apptainer`).
@@ -18,13 +18,15 @@ Nextflow DSL2 (`>=24.04.0`) + Python (`>=3.10`) database build pipeline for the 
 
 ### Environment Setup (`env.sh`)
 
-The pipeline does not load environment modules (`module load`) internally and expects dependencies (`nextflow >= 24.04.0`, `python3 >= 3.10`, plus whichever sequence DB tools are enabled in `--seqdb_backends`: `formatdb`, `makeblastdb`, `diamond`, `mmseqs`) to be available on `PATH`.
+The pipeline does not load environment modules (`module load`) internally and expects dependencies (`nextflow >= 24.04.0`, `python3 >= 3.10` with packages from `python/pyproject.toml` such as `biopython` and `lmdb`, plus whichever sequence DB tools are enabled in `--seqdb_backends`: `formatdb`, `makeblastdb`, `diamond`, `mmseqs`) to be available on `PATH`.
 
-Copy [env.sh.example](env.sh.example) to `env.sh` (gitignored), customize it for your cluster or workstation, and source it before running Nextflow:
+Create a virtual environment and copy [env.sh.example](env.sh.example) to `env.sh` (both `.venv/` and `env.sh` are gitignored), customize it for your cluster or workstation, and source it before running Nextflow:
 
 ```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ./python
 cp env.sh.example env.sh
-# edit env.sh with your site's module load / PATH commands
+# edit env.sh with your site's module load / PATH / venv activation commands
 source env.sh
 ```
 

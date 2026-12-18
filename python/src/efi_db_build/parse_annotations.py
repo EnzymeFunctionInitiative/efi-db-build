@@ -1,35 +1,47 @@
-"""Streaming parser for UniProtKB .dat[.gz] files -> annotations.tab."""
+"""Streaming UniProtKB .dat[.gz] parser (via Bio.SwissProt + LMDB) -> annotations.tab."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable, Iterator, Mapping
+
+from Bio import SwissProt
 
 from .extract_proteomes import write_proteome_rows
 from .io_utils import json_dumps_canonical, open_text_read, open_text_write, xgmml_sanitize
+from .kv_store import LmdbKVStore
 
-_ID_RE = re.compile(r"^ID\s+(\w+)\s+(\w+);\s+(\d+)")
-_AC_RE = re.compile(r"^AC\s+(\w+);?")
-_OX_RE = re.compile(r"^OX\s+NCBI_TaxID\s*=\s*(\d+)")
-_CC_RE = re.compile(r"^CC\s+(.*)$")
-_REC_RE = re.compile(r"^(\S\S)\s+(.*)$")
-_DE_EC_RE = re.compile(r"^(.*?)\s*=\s*(.*);")
+_ANNOTATION_TAGS = frozenset({"ID", "AC", "DE", "GN", "OS", "OX", "CC", "DR", "//"})
+
+_DE_EC_TOKEN_RE = re.compile(r"(?:^|\s)EC\s*=\s*([^;]+);")
 _EC_ECO_RE = re.compile(r"\s*\{[^}]*\}")
-_GN_NAME_RE = re.compile(r"(?:^|[;\s])Name=([^\s;,{]+)")
-_GN_FALLBACK_RE = re.compile(r"\w+=(\w+)")
+_WS_RE = re.compile(r"\s+")
+_FRAG_RE = re.compile(r"Flags:.*Fragment")
+_DE_FULL_RE = re.compile(r"^\s*(?:RecName:\s+|SubName:\s*)Full\s*=\s*(.*)$")
+_BRACE_GREEDY_RE = re.compile(r"\{.*\}")
+_BRACE_RELUCTANT_RE = re.compile(r"\{.*?\}")
+_DE_SHORT_TAIL_RE = re.compile(r"Short[:=].*$")
+_DE_FLAGS_TAIL_RE = re.compile(r"Flags[:=].*$")
+_DE_ALTNAME_TAIL_RE = re.compile(r"AltName[:=].*$")
+_DE_RECNAME_TAIL_RE = re.compile(r"RecName[:=].*$")
+_DE_EQ_STAR_RE = re.compile(r"\s*=\*")
+_TRAILING_SPACE_SEMI_RE = re.compile(r"\s+;$")
+
 _OS_PAREN_RE = re.compile(r"(.*?)\s*\(")
 _OS_STRAIN_RE = re.compile(r"(\(strain.*?\))")
-_CC_TOPIC_RE = re.compile(r"^\s*-!-\s*(.*?):?\s*$")
-_CC_REACTION_RE = re.compile(r"^\s*Reaction=(.*)$")
-_CC_PHYS_RE = re.compile(r"^\s*PhysiologicalDirection=(.*)$")
-_XREF_RE = re.compile(r"Xref=(.*?)\s*$")
-_DR_RE = re.compile(r"^(\w+);\s+(\S+)\s*(.*?)$")
-_KW_RP_RE = re.compile(r"Reference proteome(.*)$")
-_KW_ECO_RE = re.compile(r"^\s+\{([^\}]+)\}")
-_GO_F_RE = re.compile(r"F:(.*);")
+
+_GN_TOKEN_RE = re.compile(r"([^\s;,{]+)")
+
+_CC_SPLIT_RE = re.compile(r";\s+")
+_CC_XREF_RE = re.compile(r"Xref=(.*?)\s*$")
+_CC_XREF_ITEM_RE = re.compile(r",\s+")
+_CC_RHEA_CLEAN_RE = re.compile(r"[\s;]+")
+_NON_DIGIT_RE = re.compile(r"\D")
+
+_PASSTHROUGH_DRS = frozenset({"pdb", "cazy", "kegg", "string", "patric", "proteomes"})
 
 # Ordered list matching legacy EFI::Annotations::get_annotation_fields()
 # # LEGACY_FIX: duplicate-taxonomy-id-removed — EFI::Annotations.pm listed
@@ -56,56 +68,51 @@ ANNOTATION_JSON_FIELDS: list[tuple[str, str, str]] = [
 ]
 
 
-@dataclass
-class _RecordState:
-    uniprot_id: str = ""
-    acc_id: str = ""
-    swissprot_status: int = 0
-    is_fragment: int = 0
-    seq_len: int = 0
-    tax_id: int = 0
-    description_raw: str = ""
-    ec_list: list[str] = field(default_factory=list)
-    ec_seen: set[str] = field(default_factory=set)
-    organism_raw: str = ""
-    gn_gene: str = ""
-    gn_has_primary: bool = False
-    kw_rp: str = ""
-    dr_lists: dict[str, list[str]] = field(
-        default_factory=lambda: {
-            "pdb": [],
-            "cazy": [],
-            "kegg": [],
-            "string": [],
-            "brenda": [],
-            "patric": [],
-            "proteomes": [],
-            "go": [],
-            "rhea": [],
-        }
+class _TagFilteredStream:
+    """Line-filtering adapter so Bio.SwissProt skips unused record sections (FT, R*, SQ, etc.)."""
+
+    __slots__ = ("_it",)
+
+    def __init__(self, fh: Iterable[str], keep_tags: frozenset[str]) -> None:
+        self._it = (line for line in fh if line[:2] in keep_tags)
+
+    def read(self, _size: int = -1) -> str:
+        # Bio.SwissProt._open checks handle.read(0) == "" to detect text streams.
+        return ""
+
+    def __iter__(self) -> _TagFilteredStream:
+        return self
+
+    def __next__(self) -> str:
+        return next(self._it)
+
+
+def iter_swissprot_records(
+    dat_paths: Iterable[str | Path],
+    *,
+    keep_tags: frozenset[str] = _ANNOTATION_TAGS,
+) -> Iterator[SwissProt.Record]:
+    """Stream ``Bio.SwissProt.Record`` objects across one or more ``.dat[.gz]`` files."""
+    for dat_path in dat_paths:
+        with open_text_read(dat_path) as dat_fh:
+            filtered = _TagFilteredStream(dat_fh, keep_tags)
+            yield from SwissProt.parse(filtered)
+
+
+def open_alphafold_store(
+    path: str | Path,
+    *,
+    temp_dir: str | Path | None = None,
+) -> LmdbKVStore:
+    """Index AlphaFold accession_ids.csv (col 0 -> col 3) into a temporary LMDB store."""
+    return LmdbKVStore.from_delimited_file(
+        path,
+        key_col=0,
+        val_col=3,
+        delimiter=",",
+        min_cols=4,
+        temp_dir=temp_dir,
     )
-    cc_topic: str = ""
-    cc_section: str = ""
-    cc_texts: list[str] = field(default_factory=list)
-    cc_current_buf: str = ""
-    hmp_site: str = ""
-    hmp_oxygen: str = ""
-    gdna: str = "0"
-    alphafold: str = ""
-
-
-def load_alphafold(path: str | Path) -> dict[str, str]:
-    """Load AlphaFold accession_ids.csv mapping uniprot_id -> af_id."""
-    data: dict[str, str] = {}
-    with open_text_read(path) as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(",")
-            if len(parts) >= 4:
-                data[parts[0]] = parts[3]
-    return data
 
 
 def load_gdna(path: str | Path) -> set[str]:
@@ -152,24 +159,49 @@ def _clean_description(desc: str) -> tuple[str, int]:
     """Clean DE description text and extract fragment flag."""
     # Retain XGMML-safe ampersand and angle-bracket sanitization.
     d = xgmml_sanitize(desc, strip_brackets=True)
-    d = re.sub(r"\s+", " ", d).lstrip()
+    d = _WS_RE.sub(" ", d).lstrip()
 
-    is_frag = 1 if re.search(r"Flags:.*Fragment", d) else 0
+    is_frag = 1 if _FRAG_RE.search(d) else 0
 
-    m = re.match(r"^\s*(?:RecName:\s+|SubName:\s*)Full\s*=\s*(.*)$", d)
+    m = _DE_FULL_RE.match(d)
     if m:
         d = m.group(1)
-        d = re.sub(r"\{.*\}", "", d)
-        d = re.sub(r"Short[:=].*$", "", d)
-        d = re.sub(r"Flags[:=].*$", "", d)
-        d = re.sub(r"AltName[:=].*$", "", d)
-        d = re.sub(r"RecName[:=].*$", "", d)
-        d = re.sub(r"\s*=\*", "", d)
+        d = _BRACE_GREEDY_RE.sub("", d)
+        d = _DE_SHORT_TAIL_RE.sub("", d)
+        d = _DE_FLAGS_TAIL_RE.sub("", d)
+        d = _DE_ALTNAME_TAIL_RE.sub("", d)
+        d = _DE_RECNAME_TAIL_RE.sub("", d)
+        d = _DE_EQ_STAR_RE.sub("", d)
 
-    d = re.sub(r"\{.*?\}", "", d)
+    d = _BRACE_RELUCTANT_RE.sub("", d)
     d = d.strip()
-    d = re.sub(r"\s+;$", "", d)
+    d = _TRAILING_SPACE_SEMI_RE.sub("", d)
     return d, is_frag
+
+
+def _extract_ec_and_description(
+    raw_desc: str,
+    *,
+    strip_ec_evidence: bool,
+) -> tuple[str, int, list[str]]:
+    """Extract deduplicated EC numbers from Bio.SwissProt description and clean DE text."""
+    ec_list: list[str] = []
+    ec_seen: set[str] = set()
+    if "EC=" in raw_desc:
+        for m in _DE_EC_TOKEN_RE.finditer(raw_desc):
+            ec_val = m.group(1)
+            if strip_ec_evidence:
+                ec_val = _EC_ECO_RE.sub("", ec_val).strip()
+            ec_val = xgmml_sanitize(ec_val)
+            if ec_val and ec_val not in ec_seen:
+                ec_seen.add(ec_val)
+                ec_list.append(ec_val)
+        desc_without_ec = _DE_EC_TOKEN_RE.sub("", raw_desc)
+    else:
+        desc_without_ec = raw_desc
+
+    desc, is_frag = _clean_description(desc_without_ec)
+    return desc, is_frag, ec_list
 
 
 def _clean_organism(org: str) -> str:
@@ -184,102 +216,145 @@ def _clean_organism(org: str) -> str:
     return o
 
 
-def _flush_cc_buffer(rec: _RecordState) -> None:
-    if rec.cc_current_buf:
-        rec.cc_texts.append(rec.cc_current_buf)
-        rec.cc_current_buf = ""
+def _extract_gene_name(gene_names: list[dict[str, Any]]) -> str:
+    """Extract primary gene Name=, falling back to first secondary GN token."""
+    # # LEGACY_FIX: gn-continuation-preserve — Prefer Name= across GN blocks
+    # and only fall back to locus/ORF/synonym identifiers if no Name= exists.
+    fallback = ""
+    for block in gene_names:
+        name_val = block.get("Name")
+        if name_val:
+            m = _GN_TOKEN_RE.search(str(name_val))
+            if m:
+                return xgmml_sanitize(m.group(1))
+        if not fallback:
+            for key in ("Synonyms", "OrderedLocusNames", "ORFNames"):
+                vals = block.get(key)
+                if not vals:
+                    continue
+                first_item = vals[0] if isinstance(vals, list) else vals
+                m = _GN_TOKEN_RE.search(str(first_item))
+                if m:
+                    fallback = xgmml_sanitize(m.group(1))
+                    break
+    return fallback
 
 
-def _process_cc_line(text: str, rec: _RecordState) -> None:
-    """Process a CC comment line.
+def _extract_rhea_from_comments(comments: list[str]) -> list[str]:
+    """Extract Rhea reaction Xrefs from CATALYTIC ACTIVITY comment blocks.
 
-    # LEGACY_FIX: cc-comment-state-reset — Legacy Perl returned early on
-    # non-'CATALYTIC ACTIVITY' topics without clearing cc_topic/cc_section,
-    # causing subsequent comment blocks to bleed into reaction/phys_dir, and
-    # overwrote earlier CATALYTIC ACTIVITY blocks. Here we reset state on every
-    # '-!- <TOPIC>' boundary and accumulate all CATALYTIC ACTIVITY Xrefs.
+    # LEGACY_FIX: cc-comment-state-reset — Rely on Bio.SwissProt comment
+    # splitting so non-'CATALYTIC ACTIVITY' topics never bleed into Rhea Xrefs,
+    # and accumulate Xrefs across all CATALYTIC ACTIVITY blocks.
     """
-    m_topic = _CC_TOPIC_RE.match(text)
-    if m_topic:
-        _flush_cc_buffer(rec)
-        topic = m_topic.group(1)
-        rec.cc_topic = topic if topic == "CATALYTIC ACTIVITY" else ""
-        rec.cc_section = ""
-        return
-
-    if rec.cc_topic != "CATALYTIC ACTIVITY":
-        return
-
-    m_react = _CC_REACTION_RE.match(text)
-    if m_react:
-        _flush_cc_buffer(rec)
-        rec.cc_section = "reaction"
-        rec.cc_current_buf = m_react.group(1)
-        return
-
-    m_phys = _CC_PHYS_RE.match(text)
-    if m_phys:
-        _flush_cc_buffer(rec)
-        rec.cc_section = "phys_dir"
-        rec.cc_current_buf = m_phys.group(1)
-        return
-
-    if rec.cc_section:
-        rec.cc_current_buf += " " + text
-
-
-def _extract_cc_rhea(rec: _RecordState) -> None:
-    _flush_cc_buffer(rec)
-    for block in rec.cc_texts:
-        for ppart in re.split(r";\s+", block):
-            xm = _XREF_RE.search(ppart)
+    rhea_ids: list[str] = []
+    for comment in comments:
+        if not comment.startswith("CATALYTIC ACTIVITY:"):
+            continue
+        body = comment[len("CATALYTIC ACTIVITY:") :]
+        for part in _CC_SPLIT_RE.split(body):
+            xm = _CC_XREF_RE.search(part)
             if not xm:
                 continue
-            for xref in re.split(r",\s+", xm.group(1)):
+            for xref in _CC_XREF_ITEM_RE.split(xm.group(1)):
                 if ":" not in xref:
                     continue
                 xtype, xref_val = xref.split(":", 1)
                 if xtype.lower() == "rhea":
-                    cleaned_ref = re.sub(r"[\s;]+", "", xref_val)
+                    cleaned_ref = _CC_RHEA_CLEAN_RE.sub("", xref_val)
                     if cleaned_ref:
-                        rec.dr_lists["rhea"].append(cleaned_ref)
+                        rhea_ids.append(cleaned_ref)
+    return rhea_ids
 
 
-def _finalize_record(
-    rec: _RecordState,
+def _extract_cross_references(
+    cross_references: list[tuple[str, ...]],
+) -> dict[str, list[str]]:
+    """Collect EFI-relevant DB cross-references from Bio.SwissProt DR tuples."""
+    dr_lists: dict[str, list[str]] = {
+        "pdb": [],
+        "cazy": [],
+        "kegg": [],
+        "string": [],
+        "brenda": [],
+        "patric": [],
+        "proteomes": [],
+        "go": [],
+    }
+    for xref in cross_references:
+        if len(xref) < 2:
+            continue
+        dr_type = xref[0].lower()
+        keyval = xref[1].rstrip(".; ")
+        if dr_type in _PASSTHROUGH_DRS:
+            dr_lists[dr_type].append(xgmml_sanitize(keyval))
+        elif dr_type == "brenda":
+            extra = "; ".join(part.rstrip(".; ") for part in xref[2:] if part)
+            entry = f"{keyval} {extra}" if extra else keyval
+            dr_lists["brenda"].append(xgmml_sanitize(entry))
+        elif dr_type == "go" and len(xref) >= 3:
+            term_raw = xref[2]
+            if term_raw.startswith("F:"):
+                digits = _NON_DIGIT_RE.sub("", keyval)
+                term = term_raw[2:].replace(",", " ")
+                dr_lists["go"].append(xgmml_sanitize(f"{digits} {term}"))
+    return dr_lists
+
+
+def format_annotation_record(
+    rec: SwissProt.Record,
+    *,
+    af_store: LmdbKVStore | Mapping[str, str] | None,
+    hmp_map: Mapping[str, tuple[str, str]],
+    gdna_set: set[str],
     pack_json: bool,
     omit_zero_gdna: bool,
     metadata_format: str,
-) -> tuple[str, int, str]:
-    """Return (tsv_line, is_fragment, acc_id) and proteome pairs."""
-    desc, is_frag = _clean_description(rec.description_raw)
-    rec.is_fragment = is_frag
-    organism = _clean_organism(rec.organism_raw)
-    _extract_cc_rhea(rec)
+    strip_ec_evidence: bool,
+) -> tuple[str, int, str, list[str]]:
+    """Format one ``SwissProt.Record`` into ``(tsv_line, is_fragment, acc_id, proteome_ids)``."""
+    acc_id = rec.accessions[0] if rec.accessions else ""
+    swissprot_status = 1 if rec.data_class == "Reviewed" else 0
+    seq_len = rec.sequence_length or 0
+
+    tax_str = rec.taxonomy_id[0].strip() if rec.taxonomy_id else ""
+    tax_id = int(tax_str) if tax_str else 0
+    gdna = "1" if tax_str and tax_str in gdna_set else "0"
+    hmp_site, hmp_oxygen = hmp_map.get(tax_str, ("", "")) if tax_str else ("", "")
+    alphafold = af_store.get(acc_id, "") if af_store is not None and acc_id else ""
+
+    desc, is_frag, ec_list = _extract_ec_and_description(
+        rec.description or "",
+        strip_ec_evidence=strip_ec_evidence,
+    )
+    organism = _clean_organism(rec.organism or "")
+    gn_gene = _extract_gene_name(rec.gene_name)
+    rhea = _extract_rhea_from_comments(rec.comments)
+    dr_lists = _extract_cross_references(rec.cross_references)
 
     # # LEGACY_FIX: multi-ec-join — Join all deduplicated EC= values with '; '
     # instead of overwriting with only the last EC line.
-    ec_joined = "; ".join(rec.ec_list)
+    ec_joined = "; ".join(ec_list)
 
     meta_values: dict[str, object] = {
         "organism": organism,
         "description": desc,
         "reviewed_description": "",
-        "gn_gene": rec.gn_gene,
-        "pdb": rec.dr_lists["pdb"],
+        "gn_gene": gn_gene,
+        "pdb": dr_lists["pdb"],
         "ec_code": ec_joined,
-        "brenda": rec.dr_lists["brenda"],
-        "cazy": rec.dr_lists["cazy"],
-        "go": rec.dr_lists["go"],
-        "kegg": rec.dr_lists["kegg"],
-        "patric": rec.dr_lists["patric"],
-        "proteomes": rec.dr_lists["proteomes"],
-        "string": rec.dr_lists["string"],
-        "hmp_site": rec.hmp_site,
-        "hmp_oxygen": rec.hmp_oxygen,
-        "gdna": rec.gdna,
-        "rhea": rec.dr_lists["rhea"],
-        "alphafold": rec.alphafold,
+        "brenda": dr_lists["brenda"],
+        "cazy": dr_lists["cazy"],
+        "go": dr_lists["go"],
+        "kegg": dr_lists["kegg"],
+        "patric": dr_lists["patric"],
+        "proteomes": dr_lists["proteomes"],
+        "string": dr_lists["string"],
+        "hmp_site": hmp_site,
+        "hmp_oxygen": hmp_oxygen,
+        "gdna": gdna,
+        "rhea": rhea,
+        "alphafold": alphafold,
     }
 
     json_row: dict[str, str] = {}
@@ -300,21 +375,22 @@ def _finalize_record(
                 json_row[key] = val
         else:
             json_row[key] = val
-        tab_row.append(val)
+        if metadata_format != "json":
+            tab_row.append(val)
 
     base = [
-        rec.acc_id,
-        str(rec.swissprot_status),
-        str(rec.is_fragment),
-        str(rec.seq_len),
-        str(rec.tax_id),
+        acc_id,
+        str(swissprot_status),
+        str(is_frag),
+        str(seq_len),
+        str(tax_id),
     ]
     if metadata_format == "json":
         base.append(json_dumps_canonical(json_row))
     else:
         base.extend(tab_row)
 
-    return "\t".join(base), rec.is_fragment, rec.acc_id
+    return "\t".join(base), is_frag, acc_id, dr_lists["proteomes"]
 
 
 def parse_uniprot_dat(
@@ -331,149 +407,48 @@ def parse_uniprot_dat(
     strip_ec_evidence: bool = True,
 ) -> int:
     """Stream one or more UniProt .dat[.gz] files into annotations.tab."""
-    af_map = load_alphafold(alphafold_path) if alphafold_path else {}
     hmp_map = load_hmp(hmp_path) if hmp_path else {}
     gdna_set = load_gdna(gdna_path) if gdna_path else set()
 
     written = 0
-    frag_fh = open_text_write(fragment_ids_path) if fragment_ids_path else None
-    prot_fh = open_text_write(proteome_path) if proteome_path else None
+    with contextlib.ExitStack() as stack:
+        af_store = (
+            stack.enter_context(open_alphafold_store(alphafold_path))
+            if alphafold_path
+            else None
+        )
+        out_fh = stack.enter_context(open_text_write(output_path))
+        frag_fh = (
+            stack.enter_context(open_text_write(fragment_ids_path))
+            if fragment_ids_path
+            else None
+        )
+        prot_fh = (
+            stack.enter_context(open_text_write(proteome_path))
+            if proteome_path
+            else None
+        )
 
-    frag_stream = frag_fh.__enter__() if frag_fh is not None else None
-    prot_stream = prot_fh.__enter__() if prot_fh is not None else None
-
-    try:
-        with open_text_write(output_path) as out_fh:
-            rec: _RecordState | None = None
-            last_was_ac = False
-
-            def flush_current() -> None:
-                nonlocal written
-                if rec is None or not rec.uniprot_id:
-                    return
-                line_out, is_frag, acc = _finalize_record(
-                    rec,
-                    pack_json=pack_json,
-                    omit_zero_gdna=omit_zero_gdna,
-                    metadata_format=metadata_format,
-                )
-                out_fh.write(line_out + "\n")
-                if frag_stream is not None and is_frag:
-                    frag_stream.write(acc + "\n")
-                if prot_stream is not None:
-                    # Same row format/dedup as the standalone extract_proteomes tool.
-                    write_proteome_rows(prot_stream, acc, rec.dr_lists["proteomes"])
-                written += 1
-
-            for dat_path in dat_paths:
-                with open_text_read(dat_path) as dat_fh:
-                    for raw_line in dat_fh:
-                        # # LEGACY_FIX: proper-json-no-global-backslash-strip
-                        # Do not blindly strip '\\' across raw .dat lines; use
-                        # proper JSON escaping and keep '&' -> 'and' for XGMML.
-                        line = raw_line.rstrip("\r\n")
-
-                        m_id = _ID_RE.match(line)
-                        if m_id:
-                            flush_current()
-                            rec = _RecordState(
-                                uniprot_id=m_id.group(1),
-                                swissprot_status=1 if m_id.group(2) == "Reviewed" else 0,
-                                seq_len=int(m_id.group(3)),
-                            )
-                            last_was_ac = False
-                            continue
-
-                        if rec is None:
-                            continue
-
-                        m_ac = _AC_RE.match(line)
-                        if m_ac:
-                            if not last_was_ac:
-                                acc = m_ac.group(1)
-                                rec.acc_id = acc
-                                rec.alphafold = af_map.get(acc, "")
-                            last_was_ac = True
-                            continue
-
-                        last_was_ac = False
-
-                        m_ox = _OX_RE.match(line)
-                        if m_ox:
-                            tax_str = m_ox.group(1)
-                            rec.tax_id = int(tax_str)
-                            rec.gdna = "1" if tax_str in gdna_set else "0"
-                            if tax_str in hmp_map:
-                                rec.hmp_site, rec.hmp_oxygen = hmp_map[tax_str]
-                            continue
-
-                        m_cc = _CC_RE.match(line)
-                        if m_cc:
-                            _process_cc_line(m_cc.group(1), rec)
-                            continue
-
-                        m_rec = _REC_RE.match(line)
-                        if not m_rec:
-                            continue
-
-                        rtype = m_rec.group(1).lower()
-                        val = m_rec.group(2)
-
-                        if rtype == "de":
-                            m_ec = _DE_EC_RE.match(val)
-                            if m_ec and m_ec.group(1) == "EC":
-                                ec_val = m_ec.group(2)
-                                if strip_ec_evidence:
-                                    ec_val = _EC_ECO_RE.sub("", ec_val).strip()
-                                ec_val = xgmml_sanitize(ec_val)
-                                if ec_val and ec_val not in rec.ec_seen:
-                                    rec.ec_seen.add(ec_val)
-                                    rec.ec_list.append(ec_val)
-                            else:
-                                rec.description_raw += val
-                        elif rtype == "os":
-                            rec.organism_raw += val
-                        elif rtype == "gn":
-                            # # LEGACY_FIX: gn-continuation-preserve — Do not
-                            # blank gn_gene on continuation lines lacking Name=.
-                            m_name = _GN_NAME_RE.search(val)
-                            if m_name and not rec.gn_has_primary:
-                                rec.gn_gene = xgmml_sanitize(m_name.group(1))
-                                rec.gn_has_primary = True
-                            elif not rec.gn_has_primary:
-                                m_fb = _GN_FALLBACK_RE.search(val)
-                                if m_fb and not rec.gn_gene:
-                                    rec.gn_gene = xgmml_sanitize(m_fb.group(1))
-                        elif rtype == "kw":
-                            m_rp = _KW_RP_RE.search(val)
-                            if m_rp:
-                                m_eco = _KW_ECO_RE.match(m_rp.group(1))
-                                rec.kw_rp = m_eco.group(1) if m_eco else "1"
-                        elif rtype == "dr":
-                            m_dr = _DR_RE.match(val)
-                            if not m_dr:
-                                continue
-                            dr_type = m_dr.group(1).lower()
-                            keyval = re.sub(r"[\.;]*\s*$", "", m_dr.group(2))
-                            extra = re.sub(r"[\.;]*\s*$", "", m_dr.group(3))
-                            if dr_type in {"pdb", "cazy", "kegg", "string", "patric", "proteomes"}:
-                                rec.dr_lists[dr_type].append(xgmml_sanitize(keyval))
-                            elif dr_type == "brenda":
-                                entry = f"{keyval} {extra}" if extra else keyval
-                                rec.dr_lists["brenda"].append(xgmml_sanitize(entry))
-                            elif dr_type == "go":
-                                digits = re.sub(r"\D", "", keyval)
-                                gm = _GO_F_RE.search(extra)
-                                if gm:
-                                    term = gm.group(1).replace(",", " ")
-                                    rec.dr_lists["go"].append(xgmml_sanitize(f"{digits} {term}"))
-
-            flush_current()
-    finally:
-        if frag_fh is not None:
-            frag_fh.__exit__(None, None, None)
-        if prot_fh is not None:
-            prot_fh.__exit__(None, None, None)
+        for rec in iter_swissprot_records(dat_paths):
+            if not rec.entry_name:
+                continue
+            line_out, is_frag, acc, proteomes = format_annotation_record(
+                rec,
+                af_store=af_store,
+                hmp_map=hmp_map,
+                gdna_set=gdna_set,
+                pack_json=pack_json,
+                omit_zero_gdna=omit_zero_gdna,
+                metadata_format=metadata_format,
+                strip_ec_evidence=strip_ec_evidence,
+            )
+            out_fh.write(line_out + "\n")
+            if frag_fh is not None and is_frag and acc:
+                frag_fh.write(acc + "\n")
+            if prot_fh is not None and acc:
+                # Same row format/dedup as the standalone extract_proteomes tool.
+                write_proteome_rows(prot_fh, acc, proteomes)
+            written += 1
 
     return written
 
