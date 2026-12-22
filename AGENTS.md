@@ -37,3 +37,19 @@ When assigned a GitHub issue or refactoring task, follow these stages in order:
   Refs: #<issue-number>
   ```
 
+## 4. Coding Standards (Nextflow & Python)
+See `CODING_STANDARDS.md` for the complete style reference. When making minimal edits to existing files, match local conventions unless refactoring is requested.
+
+### Nextflow (`*.nf`, `*.config`)
+- **Spacing & layout:** 4-space indentation (no tabs); leave blank lines between top-level declarations, inside `process` blocks (directives, `input:`, `output:`, `script:`), and before/after logical blocks in workflows, functions, and scripts.
+- **Naming & labels:** `UPPER_SNAKE_CASE` named workflows, `lower_snake_case` processes and variables/channels (`_ch` suffix when helpful), `camelCase` Groovy helpers (`def`), and `APP_<tool>` / `TASK_<name>` process labels.
+- **Scripts & CLI calls:** Use explicit `script:` blocks, one flag per 4-space-indented line with `\` continuations, and place required arguments before optional/extra arguments (`${extra_args}` last). Use `${var}` for Groovy/Nextflow interpolation, escape Bash variables/substitutions (`\$VAR`, `\${VAR}`, `\$(...)`), and pass tool memory limits through `memoryBudget(task.memory)`.
+- **Channels & returns:** Name every output with `emit:` on multi-output processes and expose outputs explicitly in subworkflow `emit:` blocks. Assign all output channel variables in every `if`/`else` branch using `Channel.empty()` for unused outputs and `Channel.value([])` for optional `path` inputs (guarded in Groovy or Bash). Convert single-item outputs to value channels (`.first()`, `.collect()`, `Channel.value(...)`) before combining with queue channels, and call `writeRunInfo()` / `writeRunCompletion()` in entry workflows.
+- **Parameters & comments:** Declare all workflow parameters in `conf/default_params.config` (`null` when unset) with inline `//` comments. Use `//` comments above workflow steps, 3-line step banners in long multi-phase workflows, and leading `//` comment blocks inside non-trivial helper functions.
+
+### Python (`*.py`)
+- **Spacing & imports:** Follow PEP 8 with 4-space indentation; 2 blank lines between top-level defs/classes/`if __name__ == "__main__":`, 1 blank line between class methods, and blank lines before/after logical blocks inside functions. Group imports in 3 alphabetized blocks (stdlib, third-party, local).
+- **Naming & typing:** `snake_case` functions/variables/modules, `PascalCase` classes, `UPPER_SNAKE_CASE` constants, `--kebab-case` CLI flags, and type annotations on function parameters and return types.
+- **CLI structure & I/O:** Structure scripts with `add_args`/`create_parser`/`check_args` (or `get_args`) and keep business logic out of `if __name__ == "__main__":`. In `check_args`, validate all conditions with a `fail = False` flag before exiting and normalize paths with `os.path.abspath(...)`. Use `with open(...)` context managers and end written JSON/text files with a trailing newline.
+- **Docstrings & comments:** Use NumPy-style docstrings (`Parameters` / `Returns`) on classes and non-trivial functions/methods, and `#` comments above logical blocks explaining *why*.
+
