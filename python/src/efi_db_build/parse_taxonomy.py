@@ -16,6 +16,20 @@ from .io_utils import (
     strip_xml_ns,
 )
 
+_LINEAGE_RANKS = frozenset(
+    {
+        "domain",
+        "superkingdom",
+        "acellular root",
+        "kingdom",
+        "phylum",
+        "class",
+        "order",
+        "family",
+        "genus",
+    },
+)
+
 
 def add_args(parser: argparse.ArgumentParser) -> None:
     """
@@ -85,7 +99,7 @@ def check_args(args: argparse.Namespace) -> argparse.Namespace:
     return args
 
 
-@dataclass
+@dataclass(slots=True)
 class TaxonNode:
     """Parsed metadata and rank lineage for a single NCBI/ENA taxon node."""
 
@@ -195,25 +209,20 @@ def parse_taxonomy_xml(
         Total number of rows written to ``output_path``
     """
     nodes: dict[str, TaxonNode] = {}
+    depth = 0
 
     with open_binary_read(input_path) as bin_fh:
-        for _event, elem in iterparse_xml(bin_fh, events=("end",)):
-            if strip_xml_ns(elem.tag) != "taxon":
+        for event, elem in iterparse_xml(bin_fh, events=("start", "end")):
+            if event == "start":
+                depth += 1
                 continue
 
-            # Only process top-level <taxon> elements inside <taxonSet>, not nested
-            # <taxon> stubs inside <children> or <lineage>
-            is_top_level = False
-            for child in elem:
-                ctag = strip_xml_ns(child.tag)
-                if ctag in {"children", "lineage"}:
-                    is_top_level = True
-                    break
-            if (
-                not is_top_level
-                and elem.get("hidden") is None
-                and elem.get("geneticCode") is None
-            ):
+            cur_depth = depth
+            depth -= 1
+
+            # Only process direct children of <taxonSet> (/taxonSet/taxon at depth 2)
+            # so nested <taxon> stubs inside <children> and <lineage> are never cleared early
+            if cur_depth != 2 or strip_xml_ns(elem.tag) != "taxon":
                 continue
 
             tax_id = elem.get("taxId", "")
@@ -221,8 +230,10 @@ def parse_taxonomy_xml(
                 clear_xml_element(elem)
                 continue
 
-            rank = elem.get("rank", "")
-            tax_div = elem.get("taxonomicDivision", "")
+            raw_rank = elem.get("rank", "")
+            raw_div = elem.get("taxonomicDivision", "")
+            rank = sys.intern(raw_rank) if raw_rank else ""
+            tax_div = sys.intern(raw_div) if raw_div else ""
             tax_name = elem.get("scientificName", "")
 
             lineage_elems = []
@@ -236,8 +247,12 @@ def parse_taxonomy_xml(
                         if not cid:
                             continue
                         c_entry = nodes.setdefault(cid, TaxonNode())
-                        crank = cnode.get("rank", "")
-                        c_entry.rank = crank if crank else get_descendent_rank(rank)
+                        raw_crank = cnode.get("rank", "")
+                        c_entry.rank = (
+                            sys.intern(raw_crank)
+                            if raw_crank
+                            else get_descendent_rank(rank)
+                        )
                         cname = cnode.get("scientificName", "")
                         if cname:
                             c_entry.name = cname
@@ -265,9 +280,9 @@ def parse_taxonomy_xml(
                 ltype = lnode.get("rank", "")
                 if not ltype and lid in nodes:
                     ltype = nodes[lid].rank
-                if ltype:
+                if ltype and ltype in _LINEAGE_RANKS:
                     lname = lnode.get("scientificName", "")
-                    node.lineage[ltype] = lname
+                    node.lineage[sys.intern(ltype)] = sys.intern(lname)
 
             clear_xml_element(elem)
 

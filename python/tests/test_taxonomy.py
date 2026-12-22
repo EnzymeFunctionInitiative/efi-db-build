@@ -16,11 +16,38 @@ TAX_XML = """\
       <taxon scientificName="Bacteria" taxId="2" rank="domain"/>
     </children>
   </taxon>
-  <taxon scientificName="Escherichia coli" taxId="562" rank="species" taxonomicDivision="PRO" geneticCode="11">
+  <taxon scientificName="Escherichia coli" taxId="562" rank="species" hidden="false" taxonomicDivision="PRO" geneticCode="11">
     <lineage>
-      <taxon scientificName="Bacteria" taxId="2" rank="domain"/>
-      <taxon scientificName="Pseudomonadota" taxId="1224" rank="phylum"/>
-      <taxon scientificName="Escherichia" taxId="561" rank="genus"/>
+      <taxon scientificName="Escherichia" taxId="561" rank="genus" hidden="false"/>
+      <taxon scientificName="Bacteria" taxId="2" rank="domain" hidden="false"/>
+      <taxon scientificName="Pseudomonadota" taxId="1224" rank="phylum" hidden="false"/>
+      <taxon scientificName="root" taxId="1" hidden="true"/>
+    </lineage>
+  </taxon>
+  <taxon scientificName="Dolichopodidae" taxId="7150" rank="family" hidden="false" taxonomicDivision="INV" geneticCode="1">
+    <lineage>
+      <taxon scientificName="Diptera" taxId="7147" rank="order" hidden="false"/>
+      <taxon scientificName="Insecta" taxId="50557" rank="class" hidden="false"/>
+      <taxon scientificName="Arthropoda" taxId="6656" rank="phylum" hidden="false"/>
+      <taxon scientificName="Metazoa" taxId="33208" rank="kingdom" hidden="false"/>
+      <taxon scientificName="Eukaryota" taxId="2759" rank="domain" hidden="false"/>
+      <taxon scientificName="cellular organisms" taxId="131567" rank="cellular root" hidden="true"/>
+      <taxon scientificName="root" taxId="1" hidden="true"/>
+    </lineage>
+    <children>
+      <taxon scientificName="unclassified Dolichopodidae" taxId="7151"/>
+    </children>
+  </taxon>
+  <taxon scientificName="Dolichopodidae sp. BIOUG14910-E12" taxId="2533942" rank="species" hidden="true" taxonomicDivision="INV" geneticCode="1">
+    <lineage>
+      <taxon scientificName="unclassified Dolichopodidae" taxId="7151" hidden="true"/>
+      <taxon scientificName="Dolichopodidae" taxId="7150" rank="family" hidden="false"/>
+      <taxon scientificName="Diptera" taxId="7147" rank="order" hidden="false"/>
+      <taxon scientificName="Insecta" taxId="50557" rank="class" hidden="false"/>
+      <taxon scientificName="Arthropoda" taxId="6656" rank="phylum" hidden="false"/>
+      <taxon scientificName="Metazoa" taxId="33208" rank="kingdom" hidden="false"/>
+      <taxon scientificName="Eukaryota" taxId="2759" rank="domain" hidden="false"/>
+      <taxon scientificName="root" taxId="1" hidden="true"/>
     </lineage>
   </taxon>
 </taxonSet>
@@ -28,9 +55,9 @@ TAX_XML = """\
 
 
 class TestTaxonomy(unittest.TestCase):
-    """Tests for 9-column taxonomy formatting and explicit --include-root handling."""
+    """Tests for 9-column taxonomy formatting, nested lineage attributes, and --include-root."""
 
-    def test_parse_taxonomy_and_root_toggle(self) -> None:
+    def test_parse_taxonomy_lineage_inference_and_root_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             x = td_p / "tax.xml"
@@ -44,15 +71,21 @@ class TestTaxonomy(unittest.TestCase):
                 [
                     "2\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tBacteria",
                     "562\tBacteria\tNA-Bacteria\tPseudomonadota\tNA\tNA\tNA\tEscherichia\tEscherichia coli",
+                    "7150\tEukaryota\tMetazoa\tArthropoda\tInsecta\tDiptera\tNA\tNA\tDolichopodidae",
+                    "7151\tNA\tNA\tNA\tNA\tNA\tNA\tNA\tunclassified Dolichopodidae",
+                    (
+                        "2533942\tEukaryota\tMetazoa\tArthropoda\tInsecta\tDiptera\t"
+                        "Dolichopodidae\tunclassified Dolichopodidae\t"
+                        "Dolichopodidae sp. BIOUG14910-E12"
+                    ),
                 ],
             )
 
             out_with_root = td_p / "tax_root.tab"
             parse_taxonomy_xml(x, out_with_root, include_root=True)
-            self.assertEqual(
-                len(out_with_root.read_text(encoding="utf-8").splitlines()),
-                3,
-            )
+            root_lines = out_with_root.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(root_lines), 6)
+            self.assertEqual(root_lines[0], "1\tNA\tNA\tNA\tNA\tNA\tNA\tNA\troot")
 
 
 if __name__ == "__main__":
