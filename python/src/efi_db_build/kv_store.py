@@ -7,8 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Iterable, Iterator
 
 import lmdb
 
@@ -21,18 +21,45 @@ _DEFAULT_SORT_BUFFER_SIZE = "512M"
 
 
 def _resolve_temp_dir(temp_dir: str | Path | None) -> str | None:
-    """Resolve scratch base directory, preferring explicit arg, Nextflow scratch, then TMPDIR."""
+    """
+    Resolve scratch base directory for temporary sort and LMDB files.
+
+    Prefers an explicit directory argument, then Nextflow's scratch working
+    directory (``NXF_TASK_WORKDIR``), then ``TMPDIR``.
+
+    Parameters
+    ----------
+        temp_dir
+            Explicit scratch directory override, if provided
+
+    Returns
+    -------
+        Resolved directory path string or None for OS default
+    """
     if temp_dir is not None:
         return str(temp_dir)
+
     return os.environ.get("NXF_TASK_WORKDIR") or os.environ.get("TMPDIR") or None
 
 
 def _resolve_sort_parallel(sort_parallel: int | None) -> int:
-    """Resolve bounded GNU sort thread count respecting Slurm CPU allocation."""
+    """
+    Resolve bounded GNU sort thread count respecting Slurm CPU allocation.
+
+    Parameters
+    ----------
+        sort_parallel
+            Explicit thread count override, or None to infer from Slurm
+
+    Returns
+    -------
+        Positive integer thread count for ``sort --parallel``
+    """
     if sort_parallel is not None:
         if sort_parallel < 1:
             raise ValueError("sort_parallel must be >= 1")
         return sort_parallel
+
     raw_cpus = os.environ.get("SLURM_CPUS_PER_TASK", "")
     if raw_cpus:
         try:
@@ -41,16 +68,29 @@ def _resolve_sort_parallel(sort_parallel: int | None) -> int:
                 return min(n, 4)
         except ValueError:
             pass
+
     return 2
 
 
 def _iter_sorted_bytes_last_wins(
     pairs: Iterable[tuple[str, str]],
 ) -> Iterator[tuple[bytes, bytes]]:
-    """Yield UTF-8 encoded (key, value) pairs, keeping the last value per key."""
+    """
+    Yield UTF-8 encoded (key, value) pairs, keeping the last value per key.
+
+    Parameters
+    ----------
+        pairs
+            Pre-sorted iterable of ``(key, value)`` string pairs
+
+    Returns
+    -------
+        Iterator of deduplicated UTF-8 encoded ``(key_bytes, val_bytes)`` pairs
+    """
     has_pending = False
     pending_k = b""
     pending_v = b""
+
     for key, val in pairs:
         if not key:
             continue
@@ -61,11 +101,14 @@ def _iter_sorted_bytes_last_wins(
         pending_k = k_b
         pending_v = v_b
         has_pending = True
+
     if has_pending:
         yield pending_k, pending_v
 
 
-def _iter_encoded_pairs(pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[bytes, bytes]]:
+def _iter_encoded_pairs(
+    pairs: Iterable[tuple[str, str]],
+) -> Iterator[tuple[bytes, bytes]]:
     """Yield UTF-8 encoded (key, value) pairs, skipping empty keys."""
     for key, val in pairs:
         if not key:
@@ -79,7 +122,18 @@ def _write_batch(
     *,
     append: bool,
 ) -> None:
-    """Commit one batch into LMDB inside a write transaction."""
+    """
+    Commit one batch into LMDB inside a write transaction.
+
+    Parameters
+    ----------
+        env
+            Open LMDB environment
+        batch
+            List of encoded ``(key_bytes, val_bytes)`` pairs to write
+        append
+            When True, use monotonic ``cursor.put(..., append=True)``
+    """
     with env.begin(write=True) as txn:
         if append:
             cursor = txn.cursor()
@@ -98,14 +152,35 @@ def _iter_delimited_lines(
     delimiter: str,
     min_cols: int,
 ) -> Iterator[tuple[str, str]]:
-    """Extract (key, value) pairs from delimited text lines."""
+    """
+    Extract ``(key, value)`` pairs from delimited text lines.
+
+    Parameters
+    ----------
+        lines
+            Iterable of raw text lines
+        key_col
+            0-based index of the key column
+        val_col
+            0-based index of the value column
+        delimiter
+            Single-character field delimiter
+        min_cols
+            Minimum required number of columns per non-empty row
+
+    Returns
+    -------
+        Iterator of non-empty ``(key, value)`` string tuples
+    """
     for raw in lines:
         line = raw.rstrip("\r\n")
         if not line:
             continue
+
         parts = line.split(delimiter)
         if len(parts) < min_cols:
             continue
+
         key = parts[key_col]
         if key:
             yield key, parts[val_col]
@@ -122,15 +197,43 @@ def _iter_externally_sorted_delimited(
     sort_buffer_size: str = _DEFAULT_SORT_BUFFER_SIZE,
     sort_parallel: int | None = None,
 ) -> Iterator[tuple[str, str]]:
-    """Stream lines ordered stably by key column via GNU/POSIX sort."""
+    """
+    Stream lines ordered stably by key column via GNU/POSIX sort.
+
+    Parameters
+    ----------
+        path
+            Input delimited text file path
+        key_col
+            0-based index of the key column
+        val_col
+            0-based index of the value column
+        delimiter
+            Single-character field delimiter
+        min_cols
+            Minimum required number of columns per row
+        sort_tmp_dir
+            Scratch directory passed to ``sort -T`` and ``TMPDIR``
+        sort_buffer_size
+            Memory buffer size string passed to ``sort -S``
+        sort_parallel
+            Optional ``sort --parallel`` thread count on Linux
+
+    Returns
+    -------
+        Iterator of stably sorted ``(key, value)`` pairs
+    """
     sort_bin = shutil.which("sort")
     if not sort_bin:
         raise RuntimeError("External 'sort' binary not found on PATH")
+
     sort_tmp_dir.mkdir(parents=True, exist_ok=True)
     col_spec = f"{key_col + 1},{key_col + 1}"
+
     env = os.environ.copy()
     env["LC_ALL"] = "C"
     env["TMPDIR"] = str(sort_tmp_dir)
+
     cmd = [
         sort_bin,
         "-t",
@@ -146,6 +249,7 @@ def _iter_externally_sorted_delimited(
     if sys.platform.startswith("linux"):
         cmd.append(f"--parallel={_resolve_sort_parallel(sort_parallel)}")
     cmd.append(str(path))
+
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -157,6 +261,7 @@ def _iter_externally_sorted_delimited(
     )
     assert proc.stdout is not None
     completed = False
+
     try:
         yield from _iter_delimited_lines(
             proc.stdout,
@@ -173,15 +278,29 @@ def _iter_externally_sorted_delimited(
             proc.stderr.close()
         if not completed and proc.poll() is None:
             proc.kill()
+
         ret = proc.wait()
         if completed and ret != 0:
             raise RuntimeError(f"LC_ALL=C sort failed on {path} (exit {ret}): {stderr_txt.strip()}")
 
 
 class LmdbKVStore:
-    """Read-optimized on-disk LMDB key-value store backed by a temporary directory."""
+    """
+    Read-optimized on-disk LMDB key-value store backed by a temporary directory.
 
-    def __init__(self, tmpdir: tempfile.TemporaryDirectory[str], env: lmdb.Environment) -> None:
+    Parameters
+    ----------
+        tmpdir
+            TemporaryDirectory owning the LMDB database directory
+        env
+            Open read/write LMDB Environment handle
+    """
+
+    def __init__(
+        self,
+        tmpdir: tempfile.TemporaryDirectory[str],
+        env: lmdb.Environment,
+    ) -> None:
         self._tmpdir = tmpdir
         self._env: lmdb.Environment | None = env
         self._rtxn: lmdb.Transaction | None = env.begin(write=False, buffers=False)
@@ -197,7 +316,9 @@ class LmdbKVStore:
         """Close the read transaction, LMDB environment, and temporary directory."""
         if self._closed:
             return
+
         self._closed = True
+
         try:
             if self._rtxn is not None:
                 self._rtxn.abort()
@@ -211,17 +332,33 @@ class LmdbKVStore:
                 self._tmpdir.cleanup()
 
     def get(self, key: str, default: str = "") -> str:
-        """Return stored string value for ``key`` or ``default`` if absent."""
+        """
+        Return stored string value for ``key`` or ``default`` if absent.
+
+        Parameters
+        ----------
+            key
+                Lookup key string
+            default
+                Fallback value returned when ``key`` is empty or absent
+
+        Returns
+        -------
+            Stored UTF-8 string value or ``default``
+        """
         if not key or self._rtxn is None:
             return default
+
         raw = self._rtxn.get(key.encode("utf-8"))
         if raw is None:
             return default
+
         return raw.decode("utf-8")
 
     def __contains__(self, key: object) -> bool:
         if not isinstance(key, str) or not key or self._rtxn is None:
             return False
+
         return self._rtxn.get(key.encode("utf-8")) is not None
 
     @classmethod
@@ -234,12 +371,33 @@ class LmdbKVStore:
         sorted_keys: bool = False,
         temp_dir: str | Path | None = None,
     ) -> LmdbKVStore:
-        """Build an LMDB key-value store from an iterable of ``(key, value)`` pairs."""
+        """
+        Build an LMDB key-value store from an iterable of ``(key, value)`` pairs.
+
+        Parameters
+        ----------
+            pairs
+                Iterable of ``(key, value)`` string pairs
+            map_size
+                Initial LMDB virtual map size in bytes (doubled dynamically on full)
+            batch_size
+                Number of entries committed per write transaction
+            sorted_keys
+                When True, stream via ``append=True`` and keep last value per key
+            temp_dir
+                Scratch directory override for the temporary LMDB directory
+
+        Returns
+        -------
+            Open read-ready ``LmdbKVStore`` instance
+        """
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
+
         dir_arg = _resolve_temp_dir(temp_dir)
         tmpdir = tempfile.TemporaryDirectory(prefix="efi_lmdb_", dir=dir_arg)
         env: lmdb.Environment | None = None
+
         try:
             db_dir = Path(tmpdir.name) / "db"
             db_dir.mkdir(parents=True, exist_ok=True)
@@ -277,6 +435,7 @@ class LmdbKVStore:
                 if len(batch) >= batch_size:
                     flush_with_resize(batch)
                     batch.clear()
+
             if batch:
                 flush_with_resize(batch)
                 batch.clear()
@@ -305,7 +464,41 @@ class LmdbKVStore:
         batch_size: int = _DEFAULT_BATCH_SIZE,
         temp_dir: str | Path | None = None,
     ) -> LmdbKVStore:
-        """Build an LMDB key-value store from a delimited text or gzipped file."""
+        """
+        Build an LMDB key-value store from a delimited text or gzipped file.
+
+        Uses external ``LC_ALL=C sort`` + monotonic ``append=True`` inserts for
+        large uncompressed inputs to avoid B-tree page splits in RAM.
+
+        Parameters
+        ----------
+            path
+                Input CSV/TSV (plain or gzipped) file path
+            key_col
+                0-based key column index
+            val_col
+                0-based value column index
+            delimiter
+                Single-character field delimiter
+            min_cols
+                Minimum column count required per non-empty line
+            sort_threshold_bytes
+                File size threshold above which external sort is used
+            sort_buffer_size
+                Memory buffer limit passed to ``sort -S``
+            sort_parallel
+                Optional thread limit passed to ``sort --parallel``
+            map_size
+                Initial LMDB map size in bytes
+            batch_size
+                Write transaction batch size
+            temp_dir
+                Scratch directory override for sort and LMDB temp files
+
+        Returns
+        -------
+            Open read-ready ``LmdbKVStore`` instance
+        """
         if len(delimiter) != 1:
             raise ValueError("delimiter must be a single character")
         if key_col < 0 or val_col < 0:
@@ -322,6 +515,7 @@ class LmdbKVStore:
         )
 
         dir_arg = _resolve_temp_dir(temp_dir)
+
         if use_external_sort:
             with tempfile.TemporaryDirectory(prefix="efi_lmdb_sort_", dir=dir_arg) as sort_dir:
                 sorted_pairs = _iter_externally_sorted_delimited(

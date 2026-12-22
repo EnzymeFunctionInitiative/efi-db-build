@@ -1,49 +1,66 @@
-include { CONCAT_FASTA          } from '../modules/local/concat_fasta'
-include { FILTER_FASTA_FRAGMENTS} from '../modules/local/filter_fasta_fragments'
-include { SEQDB_BLAST_LEGACY    } from '../modules/local/seqdb_blast_legacy'
-include { SEQDB_BLAST_PLUS      } from '../modules/local/seqdb_blast_plus'
-include { SEQDB_DIAMOND         } from '../modules/local/seqdb_diamond'
-include { SEQDB_MMSEQS          } from '../modules/local/seqdb_mmseqs'
-include { SPLIT_FASTA_PDB       } from '../modules/local/split_fasta_pdb'
+include { concat_fasta           } from "../modules/local/concat_fasta"
+include { filter_fasta_fragments } from "../modules/local/filter_fasta_fragments"
+include { seqdb_blast_legacy     } from "../modules/local/seqdb_blast_legacy"
+include { seqdb_blast_plus       } from "../modules/local/seqdb_blast_plus"
+include { seqdb_diamond          } from "../modules/local/seqdb_diamond"
+include { seqdb_mmseqs           } from "../modules/local/seqdb_mmseqs"
+include { split_fasta_pdb        } from "../modules/local/split_fasta_pdb"
+
 
 workflow SEQUENCE_DBS {
     take:
-    ch_combined_sources   // tuple(val('combined'), path(list_of_fastas))
-    ch_uniref_fastas      // tuple(val('uniref50'|'uniref90'), path(fasta))
-    ch_fragment_ids       // path(fragment_ids.list)
+        combined_sources_ch // tuple(val("combined"), path(list_of_fastas))
+        uniref_fastas_ch    // tuple(val("uniref50"|"uniref90"), path(fasta))
+        fragment_ids_ch     // path(fragment_ids.list)
 
     main:
-    CONCAT_FASTA(ch_combined_sources)
+        //
+        // STEP 1: PREPARE BASE AND NON-FRAGMENT (_nf) FASTA FILES
+        //
+        concat_fasta(combined_sources_ch)
 
-    ch_base_fastas = CONCAT_FASTA.out.fasta.mix(ch_uniref_fastas)
+        base_fastas_ch = concat_fasta.out.fasta
+            .mix(uniref_fastas_ch)
 
-    ch_nonempty_frags = ch_fragment_ids.filter { f ->
-        !params.skip_nf_if_no_fragments || f.size() > 0
-    }
+        // Skip _nf filtering when fragment_ids.list is empty and skip_nf_if_no_fragments is true
+        nonempty_frags_ch = fragment_ids_ch
+            .filter { f -> !params.skip_nf_if_no_fragments || f.size() > 0 }
 
-    FILTER_FASTA_FRAGMENTS(ch_base_fastas, ch_nonempty_frags.first())
+        filter_fasta_fragments(base_fastas_ch, nonempty_frags_ch.first())
 
-    ch_all_fastas = ch_base_fastas.mix(FILTER_FASTA_FRAGMENTS.out.fasta)
+        all_fastas_ch = base_fastas_ch
+            .mix(filter_fasta_fragments.out.fasta)
 
-    def backends = params.seqdb_backends
-        ? params.seqdb_backends.split(',').collect { it.trim().toLowerCase() }.findAll { it }
-        : []
+        //
+        // STEP 2: BUILD CONFIGURED SEQUENCE SEARCH BACKENDS
+        //
+        def backends = params.seqdb_backends
+            ? params.seqdb_backends
+                .split(",")
+                .collect { it.trim().toLowerCase() }
+                .findAll { it }
+            : []
 
-    if ('blast_legacy' in backends) {
-        SEQDB_BLAST_LEGACY(ch_all_fastas)
-    }
-    if ('blast_plus' in backends) {
-        SEQDB_BLAST_PLUS(ch_all_fastas)
-    }
-    if ('diamond' in backends) {
-        SEQDB_DIAMOND(ch_all_fastas)
-    }
-    if ('mmseqs' in backends) {
-        SEQDB_MMSEQS(ch_all_fastas)
-    }
+        if ("blast_legacy" in backends) {
+            seqdb_blast_legacy(all_fastas_ch)
+        }
+        if ("blast_plus" in backends) {
+            seqdb_blast_plus(all_fastas_ch)
+        }
+        if ("diamond" in backends) {
+            seqdb_diamond(all_fastas_ch)
+        }
+        if ("mmseqs" in backends) {
+            seqdb_mmseqs(all_fastas_ch)
+        }
 
-    if (params.build_pdb_blast) {
-        ch_combined_only = CONCAT_FASTA.out.fasta.map { _prefix, f -> f }
-        SPLIT_FASTA_PDB(ch_combined_only)
-    }
+        //
+        // STEP 3: OPTIONAL ROUND-ROBIN SPLIT FOR PDB BLAST
+        //
+        if (params.build_pdb_blast) {
+            combined_only_ch = concat_fasta.out.fasta
+                .map { _prefix, f -> f }
+
+            split_fasta_pdb(combined_only_ch)
+        }
 }

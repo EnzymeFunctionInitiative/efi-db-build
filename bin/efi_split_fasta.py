@@ -10,5 +10,6 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
 
 from efi_db_build.split_fasta import main
 
+
 if __name__ == "__main__":
     raise SystemExit(main())

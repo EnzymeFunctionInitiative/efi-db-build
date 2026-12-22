@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -21,12 +23,138 @@ FAMILY_DB_TO_SQL_TABLE = {
 }
 
 
+def add_args(parser: argparse.ArgumentParser) -> None:
+    """
+    Register CLI arguments for SQL DDL and load script generation.
+
+    Parameters
+    ----------
+        parser
+            Argument parser instance to populate with options
+    """
+    parser.add_argument(
+        "--schema",
+        required=True,
+        help="Path to schemas/efi_tables.json",
+    )
+    parser.add_argument(
+        "--output",
+        required=True,
+        help="Output .sql file path",
+    )
+    parser.add_argument(
+        "--db-type",
+        choices=["mysql", "sqlite"],
+        default="mysql",
+        help="Target SQL dialect for DDL and bulk import statements",
+    )
+    parser.add_argument(
+        "--data-dir",
+        default="output",
+        help="Path prefix used in LOAD DATA LOCAL INFILE / .import statements",
+    )
+    parser.add_argument(
+        "--output-dir",
+        help="Directory to scan for present .tab files when --tables is omitted",
+    )
+    parser.add_argument(
+        "--tables",
+        help="Explicit comma-separated list of table names to emit",
+    )
+    parser.add_argument(
+        "--sql-family-tables",
+        default="PFAM,INTERPRO,NCBIFAM",
+        help="Family DBs whose per-DB SQL tables should be emitted when auto-discovering",
+    )
+    parser.add_argument(
+        "--no-unified-families",
+        action="store_true",
+        help="Omit unified family tables when auto-discovering outputs",
+    )
+    parser.add_argument(
+        "--accession-max-len",
+        type=int,
+        default=10,
+        help="Maximum accession length substituted into VARCHAR schema types",
+    )
+
+
+def create_parser() -> argparse.ArgumentParser:
+    """Create and configure the CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Generate MySQL or SQLite DDL + load SQL scripts",
+    )
+    add_args(parser)
+    return parser
+
+
+def check_args(args: argparse.Namespace) -> argparse.Namespace:
+    """
+    Validate parsed CLI arguments and normalize filesystem paths.
+
+    Leaves ``args.data_dir`` untouched so relative SQL import prefixes such as
+    ``"output"`` remain relative inside generated ``LOAD DATA`` / ``.import``
+    statements.
+
+    Parameters
+    ----------
+        args
+            Parsed command-line arguments from create_parser()
+
+    Returns
+        Validated arguments with normalized schema/output filesystem paths
+    """
+    fail = False
+
+    if not args.schema or not os.path.isfile(args.schema):
+        print(f"Error: schema file not found: {args.schema}", file=sys.stderr)
+        fail = True
+
+    if not args.tables and not args.output_dir:
+        print("Error: either --tables or --output-dir must be provided", file=sys.stderr)
+        fail = True
+
+    if args.output_dir is not None and not os.path.isdir(args.output_dir):
+        print(f"Error: --output-dir directory not found: {args.output_dir}", file=sys.stderr)
+        fail = True
+
+    if args.accession_max_len < 1:
+        print(
+            f"Error: --accession-max-len must be >= 1, got {args.accession_max_len}",
+            file=sys.stderr,
+        )
+        fail = True
+
+    if fail:
+        sys.exit(1)
+
+    args.schema = os.path.abspath(args.schema)
+    args.output = os.path.abspath(args.output)
+    if args.output_dir is not None:
+        args.output_dir = os.path.abspath(args.output_dir)
+
+    return args
+
+
 def load_schema(schema_path: str | Path) -> dict[str, Any]:
+    """
+    Load the JSON table schema definition file.
+
+    Parameters
+    ----------
+        schema_path
+            Path to ``efi_tables.json``
+
+    Returns
+    -------
+        Parsed JSON dictionary containing ``tables`` definitions
+    """
     with open(schema_path, "rt", encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def _substitute_type(type_spec: str, accession_max_len: int) -> str:
+    """Expand parameterized VARCHAR length placeholders inside a SQL column type."""
     idmap_len = max(15, accession_max_len)
     return (
         type_spec.replace("${accession_max_len}", str(accession_max_len))
@@ -42,9 +170,31 @@ def render_table_sql(
     accession_max_len: int,
     file_override: str | None = None,
 ) -> str:
-    """Render DROP/CREATE/INDEX/LOAD transaction block for one table."""
+    """
+    Render DROP/CREATE/INDEX/LOAD transaction block for one SQL table.
+
+    Parameters
+    ----------
+        table_name
+            Target SQL table name
+        table_def
+            Table definition dictionary from ``efi_tables.json``
+        data_dir
+            Path prefix prepended to relative TSV filenames in import statements
+        db_type
+            Target SQL dialect (``"mysql"`` or ``"sqlite"``)
+        accession_max_len
+            Maximum accession width substituted into SQL column types
+        file_override
+            Optional TSV filename override replacing ``table_def["file"]``
+
+    Returns
+    -------
+        Formatted SQL transaction block string
+    """
     start_tx = "BEGIN TRANSACTION;" if db_type == "sqlite" else "START TRANSACTION;"
     col_lines = []
+
     for col in table_def["columns"]:
         ctype = _substitute_type(col["type"], accession_max_len)
         pk = " PRIMARY KEY" if col.get("primary_key") else ""
@@ -68,7 +218,11 @@ def render_table_sql(
 
     data_file = file_override if file_override is not None else table_def.get("file")
     if data_file:
-        full_path = str(Path(data_dir) / data_file) if not Path(data_file).is_absolute() else data_file
+        full_path = (
+            str(Path(data_dir) / data_file)
+            if not Path(data_file).is_absolute()
+            else data_file
+        )
         lines.append(f"SELECT 'LOADING {table_name}' AS '';")
         if db_type == "sqlite":
             lines.append(f".import '{full_path}' {table_name}")
@@ -78,11 +232,12 @@ def render_table_sql(
             # paths, and left MySQL's default backslash unescaping enabled.
             lines.append(
                 f"LOAD DATA LOCAL INFILE '{full_path}' INTO TABLE {table_name}"
-                " FIELDS TERMINATED BY '\\t' ESCAPED BY '' LINES TERMINATED BY '\\n';"
+                " FIELDS TERMINATED BY '\\t' ESCAPED BY '' LINES TERMINATED BY '\\n';",
             )
 
     lines.append("COMMIT;")
     lines.append("")
+
     return "\n".join(lines)
 
 
@@ -95,7 +250,30 @@ def generate_sql_files(
     accession_max_len: int = 10,
     file_overrides: dict[str, str] | None = None,
 ) -> int:
-    """Write DDL + bulk load SQL script for the specified tables."""
+    """
+    Write DDL and bulk load SQL script for the specified tables.
+
+    Parameters
+    ----------
+        schema_path
+            Path to ``efi_tables.json``
+        output_sql
+            Destination ``.sql`` output path
+        tables
+            Ordered list of SQL table names to render
+        data_dir
+            Path prefix used in SQL bulk-import commands
+        db_type
+            Target SQL dialect (``"mysql"`` or ``"sqlite"``)
+        accession_max_len
+            Maximum accession width substituted into column types
+        file_overrides
+            Optional mapping of ``table_name -> data_file`` overrides
+
+    Returns
+    -------
+        Number of table blocks rendered
+    """
     schema = load_schema(schema_path)
     all_tables = schema["tables"]
     overrides = file_overrides or {}
@@ -105,6 +283,7 @@ def generate_sql_files(
         chunks.append('.separator "\\t"\n\n')
 
     rendered = 0
+
     for tname in tables:
         if tname not in all_tables:
             raise KeyError(f"Table '{tname}' is not defined in {schema_path}")
@@ -116,7 +295,7 @@ def generate_sql_files(
                 db_type=db_type,
                 accession_max_len=accession_max_len,
                 file_override=overrides.get(tname),
-            )
+            ),
         )
         rendered += 1
 
@@ -132,7 +311,24 @@ def discover_tables_from_outputs(
     sql_family_tables: list[str],
     include_unified_families: bool = True,
 ) -> list[str]:
-    """Determine which tables to emit based on existing output files and params."""
+    """
+    Determine which SQL tables to emit based on present output ``.tab`` files.
+
+    Parameters
+    ----------
+        schema
+            Parsed schema dictionary from ``load_schema()``
+        output_dir
+            Directory scanned for generated ``.tab`` files
+        sql_family_tables
+            Allowed family DB identifiers for per-database family tables
+        include_unified_families
+            When False, skip ``category == "family_unified"`` tables
+
+    Returns
+    -------
+        Ordered list of table names whose backing files exist
+    """
     all_tables = schema["tables"]
     family_allowed = {
         FAMILY_DB_TO_SQL_TABLE.get(d.strip().upper(), d.strip().upper())
@@ -141,14 +337,18 @@ def discover_tables_from_outputs(
     }
 
     ordered: list[str] = []
+
     for tname, tdef in all_tables.items():
         cat = tdef.get("category", "")
         fname = tdef.get("file")
+
+        # Always emit the static schema version table even though it has no .tab file
         if tname == "version":
             ordered.append(tname)
             continue
         if not fname:
             continue
+
         fpath = output_dir / fname
         if not fpath.exists():
             continue
@@ -156,46 +356,33 @@ def discover_tables_from_outputs(
             continue
         if cat == "family_unified" and not include_unified_families:
             continue
+
         ordered.append(tname)
 
     return ordered
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Generate MySQL or SQLite DDL + load SQL scripts")
-    parser.add_argument("--schema", required=True, help="Path to schemas/efi_tables.json")
-    parser.add_argument("--output", required=True, help="Output .sql file path")
-    parser.add_argument("--db-type", choices=["mysql", "sqlite"], default="mysql")
-    parser.add_argument(
-        "--data-dir",
-        default="output",
-        help="Path prefix used in LOAD DATA LOCAL INFILE / .import statements",
-    )
-    parser.add_argument(
-        "--output-dir",
-        help="Directory to scan for present .tab files when --tables is omitted",
-    )
-    parser.add_argument(
-        "--tables",
-        help="Explicit comma-separated list of table names to emit",
-    )
-    parser.add_argument(
-        "--sql-family-tables",
-        default="PFAM,INTERPRO,NCBIFAM",
-        help="Family DBs whose per-DB SQL tables should be emitted when auto-discovering",
-    )
-    parser.add_argument("--no-unified-families", action="store_true")
-    parser.add_argument("--accession-max-len", type=int, default=10)
-    return parser
-
-
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    """
+    Parse CLI arguments and generate MySQL/SQLite DDL and import scripts.
+
+    Parameters
+    ----------
+        argv
+            Optional argument vector; defaults to sys.argv when None
+
+    Returns
+    -------
+        Process exit status code (0 on success)
+    """
+    parser = create_parser()
+    args = check_args(parser.parse_args(argv))
+
     schema = load_schema(args.schema)
 
     if args.tables:
         tables = [t.strip() for t in args.tables.split(",") if t.strip()]
-    elif args.output_dir:
+    else:
         fam_list = [d.strip() for d in args.sql_family_tables.split(",") if d.strip()]
         tables = discover_tables_from_outputs(
             schema=schema,
@@ -203,8 +390,6 @@ def main(argv: list[str] | None = None) -> int:
             sql_family_tables=fam_list,
             include_unified_families=not args.no_unified_families,
         )
-    else:
-        raise ValueError("Either --tables or --output-dir must be provided")
 
     generate_sql_files(
         schema_path=args.schema,
@@ -214,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         db_type=args.db_type,
         accession_max_len=args.accession_max_len,
     )
+
     return 0
 
 

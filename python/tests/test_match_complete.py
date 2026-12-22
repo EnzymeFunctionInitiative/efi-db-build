@@ -1,9 +1,12 @@
+"""Unit tests for single-pass InterPro match_complete.xml parsing."""
+
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 
 from efi_db_build.parse_match_complete import parse_match_complete
-
 
 SAMPLE_MATCH_XML = """\
 <?xml version="1.0" encoding="UTF-8"?>
@@ -39,6 +42,8 @@ IPR004839::Aminotransferase::
 
 
 class TestParseMatchComplete(unittest.TestCase):
+    """Tests for dual legacy/unified outputs and leaf/interval legacy fixes."""
+
     def test_single_pass_dual_output_and_fixes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
