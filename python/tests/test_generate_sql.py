@@ -32,7 +32,11 @@ class TestGenerateSql(unittest.TestCase):
             txt = mysql_sql.read_text(encoding="utf-8")
             self.assertIn("accession VARCHAR(64) PRIMARY KEY", txt)
             self.assertIn("family VARCHAR(24) PRIMARY KEY", txt)
-            self.assertIn("LOAD DATA LOCAL INFILE 'output/annotations.tab' INTO TABLE annotations;", txt)
+            self.assertIn(
+                "LOAD DATA LOCAL INFILE 'output/annotations.tab' INTO TABLE annotations"
+                " FIELDS TERMINATED BY '\\t' ESCAPED BY '' LINES TERMINATED BY '\\n';",
+                txt,
+            )
             self.assertEqual(txt.count("taxonomy_id INT"), 1)
 
 

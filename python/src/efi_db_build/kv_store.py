@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Iterable, Iterator
@@ -16,6 +17,31 @@ from .io_utils import open_text_read
 _DEFAULT_MAP_SIZE = 64 * 1024**3
 _DEFAULT_BATCH_SIZE = 100_000
 _DEFAULT_SORT_THRESHOLD_BYTES = 50 * 1024 * 1024
+_DEFAULT_SORT_BUFFER_SIZE = "512M"
+
+
+def _resolve_temp_dir(temp_dir: str | Path | None) -> str | None:
+    """Resolve scratch base directory, preferring explicit arg, Nextflow scratch, then TMPDIR."""
+    if temp_dir is not None:
+        return str(temp_dir)
+    return os.environ.get("NXF_TASK_WORKDIR") or os.environ.get("TMPDIR") or None
+
+
+def _resolve_sort_parallel(sort_parallel: int | None) -> int:
+    """Resolve bounded GNU sort thread count respecting Slurm CPU allocation."""
+    if sort_parallel is not None:
+        if sort_parallel < 1:
+            raise ValueError("sort_parallel must be >= 1")
+        return sort_parallel
+    raw_cpus = os.environ.get("SLURM_CPUS_PER_TASK", "")
+    if raw_cpus:
+        try:
+            n = int(raw_cpus)
+            if n >= 1:
+                return min(n, 4)
+        except ValueError:
+            pass
+    return 2
 
 
 def _iter_sorted_bytes_last_wins(
@@ -93,6 +119,8 @@ def _iter_externally_sorted_delimited(
     delimiter: str,
     min_cols: int,
     sort_tmp_dir: Path,
+    sort_buffer_size: str = _DEFAULT_SORT_BUFFER_SIZE,
+    sort_parallel: int | None = None,
 ) -> Iterator[tuple[str, str]]:
     """Stream lines ordered stably by key column via GNU/POSIX sort."""
     sort_bin = shutil.which("sort")
@@ -102,20 +130,24 @@ def _iter_externally_sorted_delimited(
     col_spec = f"{key_col + 1},{key_col + 1}"
     env = os.environ.copy()
     env["LC_ALL"] = "C"
+    env["TMPDIR"] = str(sort_tmp_dir)
+    cmd = [
+        sort_bin,
+        "-t",
+        delimiter,
+        "-k",
+        col_spec,
+        "-s",
+        "-T",
+        str(sort_tmp_dir),
+        "-S",
+        sort_buffer_size,
+    ]
+    if sys.platform.startswith("linux"):
+        cmd.append(f"--parallel={_resolve_sort_parallel(sort_parallel)}")
+    cmd.append(str(path))
     proc = subprocess.Popen(
-        [
-            sort_bin,
-            "-t",
-            delimiter,
-            "-k",
-            col_spec,
-            "-s",
-            "-T",
-            str(sort_tmp_dir),
-            "-S",
-            "2G",
-            str(path),
-        ],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -205,7 +237,7 @@ class LmdbKVStore:
         """Build an LMDB key-value store from an iterable of ``(key, value)`` pairs."""
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
-        dir_arg = str(temp_dir) if temp_dir is not None else None
+        dir_arg = _resolve_temp_dir(temp_dir)
         tmpdir = tempfile.TemporaryDirectory(prefix="efi_lmdb_", dir=dir_arg)
         env: lmdb.Environment | None = None
         try:
@@ -267,6 +299,8 @@ class LmdbKVStore:
         delimiter: str = ",",
         min_cols: int | None = None,
         sort_threshold_bytes: int = _DEFAULT_SORT_THRESHOLD_BYTES,
+        sort_buffer_size: str = _DEFAULT_SORT_BUFFER_SIZE,
+        sort_parallel: int | None = None,
         map_size: int = _DEFAULT_MAP_SIZE,
         batch_size: int = _DEFAULT_BATCH_SIZE,
         temp_dir: str | Path | None = None,
@@ -287,8 +321,8 @@ class LmdbKVStore:
             and src.stat().st_size >= sort_threshold_bytes
         )
 
+        dir_arg = _resolve_temp_dir(temp_dir)
         if use_external_sort:
-            dir_arg = str(temp_dir) if temp_dir is not None else None
             with tempfile.TemporaryDirectory(prefix="efi_lmdb_sort_", dir=dir_arg) as sort_dir:
                 sorted_pairs = _iter_externally_sorted_delimited(
                     src,
@@ -297,13 +331,15 @@ class LmdbKVStore:
                     delimiter=delimiter,
                     min_cols=req_cols,
                     sort_tmp_dir=Path(sort_dir),
+                    sort_buffer_size=sort_buffer_size,
+                    sort_parallel=sort_parallel,
                 )
                 return cls.from_pairs(
                     sorted_pairs,
                     map_size=map_size,
                     batch_size=batch_size,
                     sorted_keys=True,
-                    temp_dir=temp_dir,
+                    temp_dir=dir_arg,
                 )
 
         with open_text_read(src) as fh:
@@ -319,5 +355,5 @@ class LmdbKVStore:
                 map_size=map_size,
                 batch_size=batch_size,
                 sorted_keys=False,
-                temp_dir=temp_dir,
+                temp_dir=dir_arg,
             )

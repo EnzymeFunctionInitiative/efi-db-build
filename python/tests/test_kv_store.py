@@ -1,8 +1,10 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from efi_db_build.kv_store import LmdbKVStore
+from efi_db_build.kv_store import LmdbKVStore, _resolve_sort_parallel, _resolve_temp_dir
 
 
 class TestLmdbKVStore(unittest.TestCase):
@@ -69,6 +71,46 @@ class TestLmdbKVStore(unittest.TestCase):
                 self.assertEqual(sorted_store.get("Q90001"), "AF-Q90001-F2")
                 self.assertNotIn("BADROW", sorted_store)
             self.assertFalse(store_dir.exists())
+
+            # Bounded sort buffer size & explicit parallel count
+            with LmdbKVStore.from_delimited_file(
+                csv_path,
+                key_col=0,
+                val_col=3,
+                delimiter=",",
+                min_cols=4,
+                sort_threshold_bytes=0,
+                sort_buffer_size="16M",
+                sort_parallel=1,
+                temp_dir=td,
+            ) as bounded:
+                store_dir2 = Path(bounded._tmpdir.name)
+                self.assertEqual(bounded.get("A0AA47KVD5"), "AF-0000000365842984")
+                self.assertEqual(bounded.get("Q90001"), "AF-Q90001-F2")
+            self.assertFalse(store_dir2.exists())
+
+    def test_resolve_temp_dir_and_sort_parallel(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"NXF_TASK_WORKDIR": "/scratch/nxf_task", "TMPDIR": "/tmp"},
+            clear=True,
+        ):
+            self.assertEqual(_resolve_temp_dir("/custom/tmp"), "/custom/tmp")
+            self.assertEqual(_resolve_temp_dir(None), "/scratch/nxf_task")
+
+        with mock.patch.dict(os.environ, {"TMPDIR": "/var/tmp"}, clear=True):
+            self.assertEqual(_resolve_temp_dir(None), "/var/tmp")
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(_resolve_temp_dir(None))
+            self.assertEqual(_resolve_sort_parallel(None), 2)
+            self.assertEqual(_resolve_sort_parallel(3), 3)
+
+        with mock.patch.dict(os.environ, {"SLURM_CPUS_PER_TASK": "8"}, clear=True):
+            self.assertEqual(_resolve_sort_parallel(None), 4)
+
+        with self.assertRaises(ValueError):
+            _resolve_sort_parallel(0)
 
 
 if __name__ == "__main__":

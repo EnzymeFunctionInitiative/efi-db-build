@@ -24,11 +24,15 @@ process PARSE_ANNOTATIONS {
     // proteomes.tab is extracted in the same pass over the .dat files (DR Proteomes lines)
     def prot_arg = params.enable_proteomes ? '--proteome proteomes.tab' : ''
     """
+    TMP_DIR="./tmp_lmdb"
+    mkdir -p "\${TMP_DIR}"
+    trap 'rm -rf "\${TMP_DIR}"' EXIT
     efi_parse_annotations.py \\
         --dat ${dat_files} \\
         --annotations annotations.tab \\
         --fragment-ids fragment_ids.list \\
         --metadata-format json \\
+        --tmpdir "\${TMP_DIR}" \\
         ${pack_arg} ${gd_arg} ${ec_arg} \\
         ${af_arg} ${hmp_arg} ${gdna_arg} ${prot_arg}
     """

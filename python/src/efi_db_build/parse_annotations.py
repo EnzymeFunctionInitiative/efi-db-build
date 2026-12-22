@@ -165,6 +165,8 @@ def _clean_description(desc: str) -> tuple[str, int]:
         d = _DE_EQ_STAR_RE.sub("", d)
 
     d = _BRACE_RELUCTANT_RE.sub("", d)
+    # Normalize escaped apostrophes from source UniProt DE lines for Cytoscape display.
+    d = d.replace("\\'", "'")
     d = d.strip()
     d = _TRAILING_SPACE_SEMI_RE.sub("", d)
     return d, is_frag
@@ -390,6 +392,7 @@ def parse_uniprot_dat(
     strip_ec_evidence: bool = True,
     schema: MetadataSchema | None = None,
     schema_overlay: str | Path | None = None,
+    temp_dir: str | Path | None = None,
 ) -> int:
     """Stream one or more UniProt .dat[.gz] files into annotations.tab."""
     if schema is not None:
@@ -405,7 +408,7 @@ def parse_uniprot_dat(
     written = 0
     with contextlib.ExitStack() as stack:
         af_store = (
-            stack.enter_context(open_alphafold_store(alphafold_path))
+            stack.enter_context(open_alphafold_store(alphafold_path, temp_dir=temp_dir))
             if alphafold_path
             else None
         )
@@ -461,6 +464,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hmp", help="Optional HMP metadata TSV")
     parser.add_argument("--gdna", help="Optional gDNA taxId list")
     parser.add_argument("--schema-overlay", help="Optional YAML/JSON annotation schema overlay file")
+    parser.add_argument("--tmpdir", help="Optional scratch directory for temporary AlphaFold sort/LMDB files")
     parser.add_argument("--metadata-format", choices=["json", "tab"], default="json")
     parser.add_argument("--pack-json", action="store_true", help="Omit empty keys and use short JSON keys")
     parser.add_argument(
@@ -491,6 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         omit_zero_gdna=not args.keep_zero_gdna,
         strip_ec_evidence=not args.keep_ec_evidence,
         schema_overlay=args.schema_overlay,
+        temp_dir=args.tmpdir,
     )
     return 0
 

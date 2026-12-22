@@ -74,8 +74,12 @@ def render_table_sql(
             lines.append(f".import '{full_path}' {table_name}")
         else:
             # # LEGACY_FIX: load-data-infile-syntax — Legacy builddb.pl omitted
-            # the space between INFILE and path on proteome and hardcoded stale paths.
-            lines.append(f"LOAD DATA LOCAL INFILE '{full_path}' INTO TABLE {table_name};")
+            # the space between INFILE and path on proteome, hardcoded stale
+            # paths, and left MySQL's default backslash unescaping enabled.
+            lines.append(
+                f"LOAD DATA LOCAL INFILE '{full_path}' INTO TABLE {table_name}"
+                " FIELDS TERMINATED BY '\\t' ESCAPED BY '' LINES TERMINATED BY '\\n';"
+            )
 
     lines.append("COMMIT;")
     lines.append("")

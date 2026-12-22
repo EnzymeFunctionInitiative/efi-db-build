@@ -121,7 +121,7 @@ class TestParseAnnotations(unittest.TestCase):
 ID   A0AA47_TEST             Unreviewed;       221 AA.
 AC   A0AA47KVD5;
 OX   NCBI_TaxID=9606;
-DE   SubName: Full=Test hydrolase;
+DE   SubName: Full=Inosine-5\\'-monophosphate dehydrogenase {ECO:0000313|EMBL:AAA};
 OS   Homo sapiens (Human).
 GN   ORFNames=LOC123_45 {ECO:0000313|EMBL:AAA00001.1};
 DR   BRENDA; 3.1.1.1; 123.
@@ -156,6 +156,7 @@ GN   Synonyms=alt1, alt2; OrderedLocusNames=OL1;
             self.assertEqual(count, 2)
             rows = [line.split("\t") for line in out_tab.read_text(encoding="utf-8").splitlines()]
             m1 = json.loads(rows[0][5])
+            self.assertEqual(m1["d"], "Inosine-5'-monophosphate dehydrogenase")
             self.assertEqual(m1["af"], "AF-0000000365842984")
             self.assertEqual(m1["gn"], "LOC123_45")
             self.assertEqual(m1["br"], "3.1.1.1 123")

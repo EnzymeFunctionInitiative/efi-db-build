@@ -30,7 +30,7 @@ cp env.sh.example env.sh
 source env.sh
 ```
 
-On Slurm clusters where compute nodes do not inherit login-node modules, pass a small local config containing `process.beforeScript = 'source /path/to/env.sh'` via `-c local.config`, or run with `-profile slurm,apptainer`.
+On Slurm clusters where compute nodes do not inherit login-node modules, pass `--env_script /path/to/env.sh` to Nextflow so compute jobs source your environment automatically (or pass `-profile slurm,apptainer`).
 
 ### 1. Standard UniProt + InterPro Build (Slurm)
 
