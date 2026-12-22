@@ -13,7 +13,12 @@ process SEQDB_BLAST_LEGACY {
 
     script:
     """
-    ln -sf "${fasta_file}" "${prefix}.fasta"
-    formatdb -i "${prefix}.fasta" -p T -o T -v ${params.blast_vol_size_mb} -l "formatdb.${prefix}.log"
+    formatdb \\
+        -i "${fasta_file}" \\
+        -n "${prefix}.fasta" \\
+        -p T \\
+        -o T \\
+        -v ${params.blast_vol_size_mb} \\
+        -l "formatdb.${prefix}.log"
     """
 }
