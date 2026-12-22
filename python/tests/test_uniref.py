@@ -1,10 +1,13 @@
+"""Unit tests for streaming UniRef XML parsing and external sort-merge join."""
+
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 
 from efi_db_build.merge_uniref import merge_uniref_tables
 from efi_db_build.parse_uniref import parse_uniref_xml
-
 
 UNIREF50_XML = """\
 <?xml version="1.0" encoding="ISO-8859-1"?>
@@ -52,6 +55,8 @@ UNIREF90_XML = """\
 
 
 class TestUniRef(unittest.TestCase):
+    """Tests for UniRef50/90 XML extraction and outer merge-join."""
+
     def test_parse_and_merge(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)

@@ -4,15 +4,28 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import re
+import sys
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any
 
 from Bio import SwissProt
 
-from .annotations import AnnotationField, DEFAULT_ANNOTATION_SCHEMA, MetadataSchema, get_schema
+from .annotations import (
+    AnnotationField,
+    DEFAULT_ANNOTATION_SCHEMA,
+    MetadataSchema,
+    get_schema,
+)
 from .extract_proteomes import write_proteome_rows
-from .io_utils import json_dumps_canonical, open_text_read, open_text_write, xgmml_sanitize
+from .io_utils import (
+    json_dumps_canonical,
+    open_text_read,
+    open_text_write,
+    xgmml_sanitize,
+)
 from .kv_store import LmdbKVStore
 
 _ANNOTATION_TAGS = frozenset({"ID", "AC", "DE", "GN", "OS", "OX", "CC", "DR", "//"})
@@ -55,8 +68,147 @@ _PASSTHROUGH_DRS: dict[str, AnnotationField] = {
 # # LEGACY_FIX: duplicate-taxonomy-id-removed — EFI::Annotations.pm listed
 # taxonomy_id twice; here it is a single canonical primary column.
 ANNOTATION_JSON_FIELDS: list[tuple[str, str, str]] = [
-    (f.name, f.short_name, f.value_type.value) for f in DEFAULT_ANNOTATION_SCHEMA.fields
+    (f.name, f.short_name, f.value_type.value)
+    for f in DEFAULT_ANNOTATION_SCHEMA.fields
 ]
+
+
+def add_args(parser: argparse.ArgumentParser) -> None:
+    """
+    Register CLI arguments for UniProtKB ``.dat`` annotation parsing.
+
+    Parameters
+    ----------
+        parser
+            Argument parser instance to populate with options
+    """
+    parser.add_argument(
+        "--dat",
+        nargs="+",
+        required=True,
+        help="One or more UniProt .dat or .dat.gz files (streamed sequentially)",
+    )
+    parser.add_argument(
+        "--annotations",
+        required=True,
+        help="Output annotations.tab path",
+    )
+    parser.add_argument(
+        "--fragment-ids",
+        help="Output fragment_ids.list path",
+    )
+    parser.add_argument(
+        "--proteome",
+        help="Optional output proteomes.tab path",
+    )
+    parser.add_argument(
+        "--alphafold",
+        help="Optional AlphaFold accession_ids.csv",
+    )
+    parser.add_argument(
+        "--hmp",
+        help="Optional HMP metadata TSV",
+    )
+    parser.add_argument(
+        "--gdna",
+        help="Optional gDNA taxId list",
+    )
+    parser.add_argument(
+        "--schema-overlay",
+        help="Optional YAML/JSON annotation schema overlay file",
+    )
+    parser.add_argument(
+        "--tmpdir",
+        help="Optional scratch directory for temporary AlphaFold sort/LMDB files",
+    )
+    parser.add_argument(
+        "--metadata-format",
+        choices=["json", "tab"],
+        default="json",
+        help="Metadata serialization format appended after the 5 primary columns",
+    )
+    parser.add_argument(
+        "--pack-json",
+        action="store_true",
+        help="Omit empty keys and use short JSON keys",
+    )
+    parser.add_argument(
+        "--keep-zero-gdna",
+        action="store_true",
+        help="Include gd='0' under --pack-json instead of omitting it like legacy Perl",
+    )
+    parser.add_argument(
+        "--keep-ec-evidence",
+        action="store_true",
+        help="Retain {ECO:...} tags inside EC values",
+    )
+
+
+def create_parser() -> argparse.ArgumentParser:
+    """Create and configure the CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Parse UniProt .dat[.gz] files into annotations.tab",
+    )
+    add_args(parser)
+    return parser
+
+
+def check_args(args: argparse.Namespace) -> argparse.Namespace:
+    """
+    Validate parsed CLI arguments and normalize filesystem paths.
+
+    Parameters
+    ----------
+        args
+            Parsed command-line arguments from create_parser()
+
+    Returns
+    -------
+        Validated arguments with normalized absolute paths
+    """
+    fail = False
+
+    for dat_path in args.dat:
+        if not os.path.isfile(dat_path):
+            print(f"Error: input .dat file not found: {dat_path}", file=sys.stderr)
+            fail = True
+
+    optional_input_flags = (
+        ("alphafold", "--alphafold"),
+        ("hmp", "--hmp"),
+        ("gdna", "--gdna"),
+        ("schema_overlay", "--schema-overlay"),
+    )
+    for attr, flag in optional_input_flags:
+        val = getattr(args, attr)
+        if val is not None and not os.path.isfile(val):
+            print(f"Error: {flag} file not found: {val}", file=sys.stderr)
+            fail = True
+
+    if args.tmpdir is not None and not os.path.isdir(args.tmpdir):
+        print(f"Error: scratch directory not found: {args.tmpdir}", file=sys.stderr)
+        fail = True
+
+    if fail:
+        sys.exit(1)
+
+    args.dat = [os.path.abspath(path) for path in args.dat]
+    args.annotations = os.path.abspath(args.annotations)
+
+    for attr in (
+        "fragment_ids",
+        "proteome",
+        "alphafold",
+        "hmp",
+        "gdna",
+        "schema_overlay",
+        "tmpdir",
+    ):
+        val = getattr(args, attr)
+        if val is not None:
+            setattr(args, attr, os.path.abspath(val))
+
+    return args
 
 
 class _TagFilteredStream:
@@ -68,7 +220,7 @@ class _TagFilteredStream:
         self._it = (line for line in fh if line[:2] in keep_tags)
 
     def read(self, _size: int = -1) -> str:
-        # Bio.SwissProt._open checks handle.read(0) == "" to detect text streams.
+        # Bio.SwissProt._open checks handle.read(0) == "" to detect text streams
         return ""
 
     def __iter__(self) -> _TagFilteredStream:
@@ -83,7 +235,20 @@ def iter_swissprot_records(
     *,
     keep_tags: frozenset[str] = _ANNOTATION_TAGS,
 ) -> Iterator[SwissProt.Record]:
-    """Stream ``Bio.SwissProt.Record`` objects across one or more ``.dat[.gz]`` files."""
+    """
+    Stream ``Bio.SwissProt.Record`` objects across one or more ``.dat[.gz]`` files.
+
+    Parameters
+    ----------
+        dat_paths
+            Input UniProtKB ``.dat`` or ``.dat.gz`` file paths
+        keep_tags
+            2-character UniProt record line tags forwarded to ``Bio.SwissProt.parse``
+
+    Returns
+    -------
+        Iterator yielding parsed ``Bio.SwissProt.Record`` objects
+    """
     for dat_path in dat_paths:
         with open_text_read(dat_path) as dat_fh:
             filtered = _TagFilteredStream(dat_fh, keep_tags)
@@ -95,7 +260,20 @@ def open_alphafold_store(
     *,
     temp_dir: str | Path | None = None,
 ) -> LmdbKVStore:
-    """Index AlphaFold accession_ids.csv (col 0 -> col 3) into a temporary LMDB store."""
+    """
+    Index AlphaFold ``accession_ids.csv`` (col 0 -> col 3) into a temporary LMDB store.
+
+    Parameters
+    ----------
+        path
+            Path to AlphaFold ``accession_ids.csv``
+        temp_dir
+            Optional scratch directory for sort and LMDB temporary files
+
+    Returns
+    -------
+        Context-managed ``LmdbKVStore`` mapping UniProt accession to AlphaFold ID
+    """
     return LmdbKVStore.from_delimited_file(
         path,
         key_col=0,
@@ -107,30 +285,58 @@ def open_alphafold_store(
 
 
 def load_gdna(path: str | Path) -> set[str]:
-    """Load gDNA taxon IDs (stripping spaces/tabs cleanly in-memory)."""
+    """
+    Load gDNA taxon IDs into memory.
+
+    Parameters
+    ----------
+        path
+            Path to ``gdna.tab`` listing NCBI taxon IDs
+
+    Returns
+    -------
+        Set of normalized taxon ID strings
+    """
     data: set[str] = set()
+
     with open_text_read(path) as fh:
         for line in fh:
             cleaned = line.replace(" ", "").replace("\t", "").strip()
             if cleaned:
                 data.add(cleaned)
+
     return data
 
 
 def load_hmp(path: str | Path) -> dict[str, tuple[str, str]]:
-    """Load HMP metadata keyed by NCBI taxon ID (column index 5)."""
+    """
+    Load HMP body-site and oxygen metadata keyed by NCBI taxon ID (col 5).
+
+    Parameters
+    ----------
+        path
+            Path to ``hmp.tab``
+
+    Returns
+    -------
+        Dictionary mapping ``tax_id -> (comma_joined_sites, comma_joined_oxygens)``
+    """
     raw: dict[str, tuple[list[str], list[str]]] = {}
+
     with open_text_read(path) as fh:
         for line in fh:
             line = line.rstrip("\r\n")
             if not line:
                 continue
+
             cols = line.split("\t")
             if len(cols) <= 47:
                 cols.extend([""] * (48 - len(cols)))
+
             tax_key = cols[5]
             if not tax_key:
                 raise ValueError(f"Empty tax_id key in HMP file {path}")
+
             site = re.sub(r",\s+", ",", cols[16] if cols[16] else "Not Specified")
             oxygen = re.sub(r",\s+", ",", cols[47] if cols[47] else "Not Specified")
             if tax_key not in raw:
@@ -143,12 +349,13 @@ def load_hmp(path: str | Path) -> dict[str, tuple[str, str]]:
         uniq_sites = list(dict.fromkeys(",".join(sites).split(",")))
         uniq_oxy = list(dict.fromkeys(",".join(oxygens).split(",")))
         out[key] = (",".join(uniq_sites), ",".join(uniq_oxy))
+
     return out
 
 
 def _clean_description(desc: str) -> tuple[str, int]:
-    """Clean DE description text and extract fragment flag."""
-    # Retain XGMML-safe ampersand and angle-bracket sanitization.
+    """Clean DE description text and extract the UniProt fragment flag."""
+    # Retain XGMML-safe ampersand and angle-bracket sanitization
     d = xgmml_sanitize(desc, strip_brackets=True)
     d = _WS_RE.sub(" ", d).lstrip()
 
@@ -165,10 +372,11 @@ def _clean_description(desc: str) -> tuple[str, int]:
         d = _DE_EQ_STAR_RE.sub("", d)
 
     d = _BRACE_RELUCTANT_RE.sub("", d)
-    # Normalize escaped apostrophes from source UniProt DE lines for Cytoscape display.
+    # Normalize escaped apostrophes from source UniProt DE lines for Cytoscape display
     d = d.replace("\\'", "'")
     d = d.strip()
     d = _TRAILING_SPACE_SEMI_RE.sub("", d)
+
     return d, is_frag
 
 
@@ -177,9 +385,10 @@ def _extract_ec_and_description(
     *,
     strip_ec_evidence: bool,
 ) -> tuple[str, int, list[str]]:
-    """Extract deduplicated EC numbers from Bio.SwissProt description and clean DE text."""
+    """Extract deduplicated EC numbers from ``Bio.SwissProt`` description and clean DE text."""
     ec_list: list[str] = []
     ec_seen: set[str] = set()
+
     if "EC=" in raw_desc:
         for m in _DE_EC_TOKEN_RE.finditer(raw_desc):
             ec_val = m.group(1)
@@ -194,10 +403,12 @@ def _extract_ec_and_description(
         desc_without_ec = raw_desc
 
     desc, is_frag = _clean_description(desc_without_ec)
+
     return desc, is_frag, ec_list
 
 
 def _clean_organism(org: str) -> str:
+    """Clean organism string while keeping strain parentheticals for XGMML display."""
     o = xgmml_sanitize(org, strip_brackets=False)
     m = _OS_PAREN_RE.search(o)
     if m:
@@ -206,20 +417,23 @@ def _clean_organism(org: str) -> str:
         if sm:
             return f"{base} {sm.group(1)}"
         return base
+
     return o
 
 
 def _extract_gene_name(gene_names: list[dict[str, Any]]) -> str:
-    """Extract primary gene Name=, falling back to first secondary GN token."""
+    """Extract primary gene ``Name=``, falling back to the first secondary GN token."""
     # # LEGACY_FIX: gn-continuation-preserve — Prefer Name= across GN blocks
     # and only fall back to locus/ORF/synonym identifiers if no Name= exists.
     fallback = ""
+
     for block in gene_names:
         name_val = block.get("Name")
         if name_val:
             m = _GN_TOKEN_RE.search(str(name_val))
             if m:
                 return xgmml_sanitize(m.group(1))
+
         if not fallback:
             for key in ("Synonyms", "OrderedLocusNames", "ORFNames"):
                 vals = block.get(key)
@@ -230,25 +444,29 @@ def _extract_gene_name(gene_names: list[dict[str, Any]]) -> str:
                 if m:
                     fallback = xgmml_sanitize(m.group(1))
                     break
+
     return fallback
 
 
 def _extract_rhea_from_comments(comments: list[str]) -> list[str]:
-    """Extract Rhea reaction Xrefs from CATALYTIC ACTIVITY comment blocks.
+    """Extract Rhea reaction Xrefs from ``CATALYTIC ACTIVITY`` comment blocks.
 
     # LEGACY_FIX: cc-comment-state-reset — Rely on Bio.SwissProt comment
     # splitting so non-'CATALYTIC ACTIVITY' topics never bleed into Rhea Xrefs,
     # and accumulate Xrefs across all CATALYTIC ACTIVITY blocks.
     """
     rhea_ids: list[str] = []
+
     for comment in comments:
         if not comment.startswith("CATALYTIC ACTIVITY:"):
             continue
+
         body = comment[len("CATALYTIC ACTIVITY:") :]
         for part in _CC_SPLIT_RE.split(body):
             xm = _CC_XREF_RE.search(part)
             if not xm:
                 continue
+
             for xref in _CC_XREF_ITEM_RE.split(xm.group(1)):
                 if ":" not in xref:
                     continue
@@ -257,13 +475,14 @@ def _extract_rhea_from_comments(comments: list[str]) -> list[str]:
                     cleaned_ref = _CC_RHEA_CLEAN_RE.sub("", xref_val)
                     if cleaned_ref:
                         rhea_ids.append(cleaned_ref)
+
     return rhea_ids
 
 
 def _extract_cross_references(
     cross_references: list[tuple[str, ...]],
 ) -> dict[AnnotationField, list[str]]:
-    """Collect EFI-relevant DB cross-references from Bio.SwissProt DR tuples."""
+    """Collect EFI-relevant DB cross-references from ``Bio.SwissProt`` DR tuples."""
     dr_lists: dict[AnnotationField, list[str]] = {
         AnnotationField.PDB: [],
         AnnotationField.CAZY: [],
@@ -274,12 +493,15 @@ def _extract_cross_references(
         AnnotationField.PROTEOMES: [],
         AnnotationField.GO: [],
     }
+
     for xref in cross_references:
         if len(xref) < 2:
             continue
+
         dr_type = xref[0].lower()
         keyval = xref[1].rstrip(".; ")
         passthrough_field = _PASSTHROUGH_DRS.get(dr_type)
+
         if passthrough_field is not None:
             dr_lists[passthrough_field].append(xgmml_sanitize(keyval))
         elif dr_type == "brenda":
@@ -292,6 +514,7 @@ def _extract_cross_references(
                 digits = _NON_DIGIT_RE.sub("", keyval)
                 term = term_raw[2:].replace(",", " ")
                 dr_lists[AnnotationField.GO].append(xgmml_sanitize(f"{digits} {term}"))
+
     return dr_lists
 
 
@@ -307,7 +530,37 @@ def format_annotation_record(
     strip_ec_evidence: bool,
     schema: MetadataSchema | None = None,
 ) -> tuple[str, int, str, list[str]]:
-    """Format one ``SwissProt.Record`` into ``(tsv_line, is_fragment, acc_id, proteome_ids)``."""
+    """
+    Format one ``SwissProt.Record`` into an ``annotations.tab`` row and auxiliary outputs.
+
+    Parameters
+    ----------
+        rec
+            Parsed ``Bio.SwissProt.Record``
+        af_store
+            Optional LMDB store or mapping of ``acc -> AlphaFold ID``
+        hmp_map
+            HMP ``tax_id -> (sites, oxygens)`` lookup
+        gdna_set
+            Set of gDNA taxon IDs
+        pack_json
+            When True, serialize metadata with compact short JSON keys
+        omit_zero_gdna
+            When True, omit ``gd="0"`` under ``pack_json``
+        metadata_format
+            Either ``"json"`` or ``"tab"``
+        strip_ec_evidence
+            When True, strip ``{ECO:...}`` tags from EC numbers
+        schema
+            Optional ``MetadataSchema`` override (defaults to ``DEFAULT_ANNOTATION_SCHEMA``)
+
+    Returns
+    -------
+        Formatted TSV output line
+        Fragment flag (0 or 1)
+        Primary UniProt accession string
+        Deduplicated-order list of DR Proteomes IDs for the record
+    """
     acc_id = rec.accessions[0] if rec.accessions else ""
     swissprot_status = 1 if rec.data_class == "Reviewed" else 0
     seq_len = rec.sequence_length or 0
@@ -394,7 +647,44 @@ def parse_uniprot_dat(
     schema_overlay: str | Path | None = None,
     temp_dir: str | Path | None = None,
 ) -> int:
-    """Stream one or more UniProt .dat[.gz] files into annotations.tab."""
+    """
+    Stream one or more UniProt ``.dat[.gz]`` files into ``annotations.tab``.
+
+    Parameters
+    ----------
+        dat_paths
+            Input UniProtKB ``.dat`` or ``.dat.gz`` file paths
+        output_path
+            Destination ``annotations.tab`` path
+        fragment_ids_path
+            Optional destination ``fragment_ids.list`` path
+        proteome_path
+            Optional destination ``proteomes.tab`` path
+        alphafold_path
+            Optional AlphaFold ``accession_ids.csv`` path
+        hmp_path
+            Optional HMP metadata TSV path
+        gdna_path
+            Optional gDNA taxon ID list path
+        metadata_format
+            Metadata column format (``"json"`` or ``"tab"``)
+        pack_json
+            When True, emit short keys and omit empty/configured zero values
+        omit_zero_gdna
+            When True, omit ``gd="0"`` under ``pack_json``
+        strip_ec_evidence
+            When True, strip ``{ECO:...}`` tags from EC values
+        schema
+            Optional explicit ``MetadataSchema`` instance
+        schema_overlay
+            Optional YAML/JSON schema overlay path
+        temp_dir
+            Optional scratch directory for sort and LMDB temp files
+
+    Returns
+    -------
+        Total number of annotation records written
+    """
     if schema is not None:
         active_schema = schema
     elif schema_overlay is not None:
@@ -406,6 +696,7 @@ def parse_uniprot_dat(
     gdna_set = load_gdna(gdna_path) if gdna_path else set()
 
     written = 0
+
     with contextlib.ExitStack() as stack:
         af_store = (
             stack.enter_context(open_alphafold_store(alphafold_path, temp_dir=temp_dir))
@@ -427,6 +718,7 @@ def parse_uniprot_dat(
         for rec in iter_swissprot_records(dat_paths):
             if not rec.entry_name:
                 continue
+
             line_out, is_frag, acc, proteomes = format_annotation_record(
                 rec,
                 af_store=af_store,
@@ -439,49 +731,34 @@ def parse_uniprot_dat(
                 schema=active_schema,
             )
             out_fh.write(line_out + "\n")
+
             if frag_fh is not None and is_frag and acc:
                 frag_fh.write(acc + "\n")
             if prot_fh is not None and acc:
-                # Same row format/dedup as the standalone extract_proteomes tool.
+                # Share deduplication and row format with standalone extract_proteomes
                 write_proteome_rows(prot_fh, acc, proteomes)
+
             written += 1
 
     return written
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Parse UniProt .dat[.gz] files into annotations.tab")
-    parser.add_argument(
-        "--dat",
-        nargs="+",
-        required=True,
-        help="One or more UniProt .dat or .dat.gz files (streamed sequentially)",
-    )
-    parser.add_argument("--annotations", required=True, help="Output annotations.tab path")
-    parser.add_argument("--fragment-ids", help="Output fragment_ids.list path")
-    parser.add_argument("--proteome", help="Optional output proteomes.tab path")
-    parser.add_argument("--alphafold", help="Optional AlphaFold accession_ids.csv")
-    parser.add_argument("--hmp", help="Optional HMP metadata TSV")
-    parser.add_argument("--gdna", help="Optional gDNA taxId list")
-    parser.add_argument("--schema-overlay", help="Optional YAML/JSON annotation schema overlay file")
-    parser.add_argument("--tmpdir", help="Optional scratch directory for temporary AlphaFold sort/LMDB files")
-    parser.add_argument("--metadata-format", choices=["json", "tab"], default="json")
-    parser.add_argument("--pack-json", action="store_true", help="Omit empty keys and use short JSON keys")
-    parser.add_argument(
-        "--keep-zero-gdna",
-        action="store_true",
-        help="Include gd='0' under --pack-json instead of omitting it like legacy Perl",
-    )
-    parser.add_argument(
-        "--keep-ec-evidence",
-        action="store_true",
-        help="Retain {ECO:...} tags inside EC values",
-    )
-    return parser
-
-
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    """
+    Parse CLI arguments and stream UniProtKB ``.dat`` files into ``annotations.tab``.
+
+    Parameters
+    ----------
+        argv
+            Optional argument vector; defaults to sys.argv when None
+
+    Returns
+    -------
+        Process exit status code (0 on success)
+    """
+    parser = create_parser()
+    args = check_args(parser.parse_args(argv))
+
     parse_uniprot_dat(
         dat_paths=args.dat,
         output_path=args.annotations,
@@ -497,6 +774,7 @@ def main(argv: list[str] | None = None) -> int:
         schema_overlay=args.schema_overlay,
         temp_dir=args.tmpdir,
     )
+
     return 0
 
 

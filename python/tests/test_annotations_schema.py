@@ -1,3 +1,7 @@
+"""Unit tests for efi_db_build.annotations schema definitions and overlays."""
+
+from __future__ import annotations
+
 import json
 import tempfile
 import unittest
@@ -13,7 +17,6 @@ from efi_db_build.annotations import (
 )
 from efi_db_build.parse_annotations import parse_uniprot_dat
 
-
 SAMPLE_DAT = """\
 ID   P00001_TEST             Reviewed;         100 AA.
 AC   P00001;
@@ -27,21 +30,28 @@ DR   Proteomes; UP000000625; Chromosome.
 
 
 class TestAnnotationsSchema(unittest.TestCase):
+    """Tests for ``MetadataSchema``, YAML/JSON overlays, and parser integration."""
+
     def test_default_schema_immutability_and_duplicate_rejection(self) -> None:
         self.assertEqual(len(DEFAULT_ANNOTATION_SCHEMA.fields), 18)
         self.assertEqual(len(DEFAULT_ANNOTATION_SCHEMA.by_name), 18)
         self.assertEqual(len(DEFAULT_ANNOTATION_SCHEMA.by_short_name), 18)
-        self.assertTrue(DEFAULT_ANNOTATION_SCHEMA.by_name[AnnotationField.GDNA].omit_zero_when_packed)
+        self.assertTrue(
+            DEFAULT_ANNOTATION_SCHEMA.by_name[AnnotationField.GDNA].omit_zero_when_packed,
+        )
 
         with self.assertRaises(TypeError):
-            DEFAULT_ANNOTATION_SCHEMA.by_name["custom"] = MetadataFieldSpec("custom", "cu")  # type: ignore[index]
+            DEFAULT_ANNOTATION_SCHEMA.by_name["custom"] = MetadataFieldSpec(  # type: ignore[index]
+                "custom",
+                "cu",
+            )
 
         with self.assertRaises(ValueError):
             MetadataSchema(
                 fields=(
                     MetadataFieldSpec("organism", "o"),
                     MetadataFieldSpec("organism", "o2"),
-                )
+                ),
             )
 
         with self.assertRaises(ValueError):
@@ -49,7 +59,7 @@ class TestAnnotationsSchema(unittest.TestCase):
                 fields=(
                     MetadataFieldSpec("organism", "o"),
                     MetadataFieldSpec("other", "o"),
-                )
+                ),
             )
 
     def test_encode_row_and_decode_packed_json(self) -> None:
@@ -69,7 +79,7 @@ class TestAnnotationsSchema(unittest.TestCase):
                     FieldValueType.STR,
                     enabled=False,
                 ),
-            )
+            ),
         )
         meta = {
             AnnotationField.ORGANISM: "Escherichia coli",
@@ -80,14 +90,20 @@ class TestAnnotationsSchema(unittest.TestCase):
 
         # Packed with allow_omit_zero=True omits gd="0" and skips enabled=False
         packed_default, tab_default = schema.encode_row(
-            meta, pack_json=True, include_tab=True, allow_omit_zero=True
+            meta,
+            pack_json=True,
+            include_tab=True,
+            allow_omit_zero=True,
         )
         self.assertEqual(packed_default, {"o": "Escherichia coli", "pdb": "1ABC,2DEF"})
         self.assertEqual(tab_default, ["Escherichia coli", "1ABC,2DEF", "0"])
 
         # allow_omit_zero=False keeps gd="0" (--keep-zero-gdna)
         packed_keep_zero, tab_no_include = schema.encode_row(
-            meta, pack_json=True, include_tab=False, allow_omit_zero=False
+            meta,
+            pack_json=True,
+            include_tab=False,
+            allow_omit_zero=False,
         )
         self.assertEqual(
             packed_keep_zero,
@@ -169,7 +185,10 @@ fields:
             self.assertNotIn("gdna", s_overlay.by_name)
             self.assertEqual(s_overlay.by_name["organism"].short_name, "org")
             self.assertIn("custom_tag", s_overlay.by_name)
-            self.assertEqual(s_overlay.by_name["custom_tag"].value_type, FieldValueType.ARRAY)
+            self.assertEqual(
+                s_overlay.by_name["custom_tag"].value_type,
+                FieldValueType.ARRAY,
+            )
 
             # JSON overlay + programmatic overrides
             overlay_json = td_p / "overlay.json"
@@ -182,9 +201,9 @@ fields:
                                 "name": "project_code",
                                 "short_name": "pcode",
                                 "value_type": "str",
-                            }
+                            },
                         ],
-                    }
+                    },
                 ),
                 encoding="utf-8",
             )
@@ -193,7 +212,9 @@ fields:
                 overrides={
                     "active_fields": ["organism", "description", "project_code"],
                     "disabled_fields": ["description"],
-                    "extra_fields": [MetadataFieldSpec("batch", "bch", FieldValueType.STR)],
+                    "extra_fields": [
+                        MetadataFieldSpec("batch", "bch", FieldValueType.STR),
+                    ],
                 },
             )
             self.assertEqual([f.name for f in s_json.fields], ["organism", "project_code"])
@@ -202,8 +223,10 @@ fields:
             s_with_extra = get_schema(
                 overrides={
                     "active_fields": ["organism", "batch"],
-                    "extra_fields": [MetadataFieldSpec("batch", "bch", FieldValueType.STR)],
-                }
+                    "extra_fields": [
+                        MetadataFieldSpec("batch", "bch", FieldValueType.STR),
+                    ],
+                },
             )
             self.assertEqual([f.name for f in s_with_extra.fields], ["organism", "batch"])
 
@@ -221,7 +244,9 @@ fields:
                 pack_json=True,
                 omit_zero_gdna=False,
             )
-            m_keep = json.loads(out_keep_zero.read_text(encoding="utf-8").splitlines()[0].split("\t")[5])
+            m_keep = json.loads(
+                out_keep_zero.read_text(encoding="utf-8").splitlines()[0].split("\t")[5],
+            )
             self.assertEqual(m_keep.get("gd"), "0")
 
             # 2. schema_overlay disabling pdb and renaming description short_name to 'desc'
@@ -248,13 +273,18 @@ fields:
                 pack_json=True,
                 schema_overlay=overlay_p,
             )
-            m_over = json.loads(out_overlay.read_text(encoding="utf-8").splitlines()[0].split("\t")[5])
+            m_over = json.loads(
+                out_overlay.read_text(encoding="utf-8").splitlines()[0].split("\t")[5],
+            )
             self.assertEqual(m_over["desc"], "Test kinase;")
             self.assertNotIn("d", m_over)
             self.assertNotIn("pdb", m_over)
             self.assertEqual(m_over["pr"], "UP000000625")
             # proteomes.tab emission remains unaffected
-            self.assertEqual(prot_p.read_text(encoding="utf-8").splitlines(), ["UP000000625\tP00001"])
+            self.assertEqual(
+                prot_p.read_text(encoding="utf-8").splitlines(),
+                ["UP000000625\tP00001"],
+            )
 
 
 if __name__ == "__main__":

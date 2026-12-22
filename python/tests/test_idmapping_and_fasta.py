@@ -1,3 +1,7 @@
+"""Unit tests for idmapping filtering, FASTA fragment filtering, and FASTA splitting."""
+
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +12,8 @@ from efi_db_build.split_fasta import split_fasta_round_robin
 
 
 class TestIdMappingAndFastaTools(unittest.TestCase):
+    """Tests for ID mapping, FASTA fragment exclusion, and round-robin splitting."""
+
     def test_idmapping_filter(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -19,6 +25,7 @@ class TestIdMappingAndFastaTools(unittest.TestCase):
                 encoding="utf-8",
             )
             out = td_p / "idmapping.tab"
+
             n = filter_idmapping(inp, out)
             self.assertEqual(n, 2)
             self.assertEqual(
@@ -37,7 +44,13 @@ class TestIdMappingAndFastaTools(unittest.TestCase):
                 encoding="utf-8",
             )
             out = td_p / "out.fasta"
-            kept, removed = filter_fasta_by_ids([fa], out, {"A0A001"}, id_parser="uniprot")
+
+            kept, removed = filter_fasta_by_ids(
+                [fa],
+                out,
+                {"A0A001"},
+                id_parser="uniprot",
+            )
             self.assertEqual((kept, removed), (2, 1))
             self.assertEqual(
                 out.read_text(encoding="utf-8"),
@@ -49,10 +62,17 @@ class TestIdMappingAndFastaTools(unittest.TestCase):
             td_p = Path(td)
             fa = td_p / "all.fasta"
             fa.write_text(">S1\nAA\n>S2\nBB\n>S3\nCC\n", encoding="utf-8")
+
             n = split_fasta_round_robin([fa], parts=2, out_dir=td_p / "fracs")
             self.assertEqual(n, 3)
-            self.assertEqual((td_p / "fracs" / "fracfile-1.fa").read_text(encoding="utf-8"), ">S1\nAA\n>S3\nCC\n")
-            self.assertEqual((td_p / "fracs" / "fracfile-2.fa").read_text(encoding="utf-8"), ">S2\nBB\n")
+            self.assertEqual(
+                (td_p / "fracs" / "fracfile-1.fa").read_text(encoding="utf-8"),
+                ">S1\nAA\n>S3\nCC\n",
+            )
+            self.assertEqual(
+                (td_p / "fracs" / "fracfile-2.fa").read_text(encoding="utf-8"),
+                ">S2\nBB\n",
+            )
 
 
 if __name__ == "__main__":

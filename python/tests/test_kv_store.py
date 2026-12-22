@@ -1,13 +1,23 @@
+"""Unit tests for the LMDB-backed on-disk key-value store."""
+
+from __future__ import annotations
+
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from efi_db_build.kv_store import LmdbKVStore, _resolve_sort_parallel, _resolve_temp_dir
+from efi_db_build.kv_store import (
+    LmdbKVStore,
+    _resolve_sort_parallel,
+    _resolve_temp_dir,
+)
 
 
 class TestLmdbKVStore(unittest.TestCase):
+    """Tests for unsorted/sorted LMDB construction, external sort, and scratch resolution."""
+
     def test_from_pairs_unsorted_and_sorted_last_wins(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             # Unsorted insertion with last-wins duplicate overwrite
@@ -32,7 +42,12 @@ class TestLmdbKVStore(unittest.TestCase):
                 ("A0AA47KVD5", "AF-0000000999999999"),
                 ("P00001", "AF-P00001-F1"),
             ]
-            with LmdbKVStore.from_pairs(sorted_pairs, batch_size=2, sorted_keys=True, temp_dir=td) as s2:
+            with LmdbKVStore.from_pairs(
+                sorted_pairs,
+                batch_size=2,
+                sorted_keys=True,
+                temp_dir=td,
+            ) as s2:
                 self.assertEqual(s2.get("A0AA47KVD5"), "AF-0000000999999999")
                 self.assertEqual(s2.get("P00001"), "AF-P00001-F1")
 
@@ -50,7 +65,12 @@ class TestLmdbKVStore(unittest.TestCase):
 
             # Direct Python path (file smaller than default threshold)
             with LmdbKVStore.from_delimited_file(
-                csv_path, key_col=0, val_col=3, delimiter=",", min_cols=4, temp_dir=td
+                csv_path,
+                key_col=0,
+                val_col=3,
+                delimiter=",",
+                min_cols=4,
+                temp_dir=td,
             ) as direct:
                 self.assertEqual(direct.get("A0AA47KVD5"), "AF-0000000365842984")
                 self.assertEqual(direct.get("Q90001"), "AF-Q90001-F2")

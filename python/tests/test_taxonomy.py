@@ -1,9 +1,12 @@
+"""Unit tests for streaming taxonomy.xml parsing."""
+
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 
 from efi_db_build.parse_taxonomy import parse_taxonomy_xml
-
 
 TAX_XML = """\
 <?xml version="1.0" encoding="UTF-8"?>
@@ -25,6 +28,8 @@ TAX_XML = """\
 
 
 class TestTaxonomy(unittest.TestCase):
+    """Tests for 9-column taxonomy formatting and explicit --include-root handling."""
+
     def test_parse_taxonomy_and_root_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -44,7 +49,10 @@ class TestTaxonomy(unittest.TestCase):
 
             out_with_root = td_p / "tax_root.tab"
             parse_taxonomy_xml(x, out_with_root, include_root=True)
-            self.assertEqual(len(out_with_root.read_text(encoding="utf-8").splitlines()), 3)
+            self.assertEqual(
+                len(out_with_root.read_text(encoding="utf-8").splitlines()),
+                3,
+            )
 
 
 if __name__ == "__main__":

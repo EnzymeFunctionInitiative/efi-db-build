@@ -1,3 +1,7 @@
+"""Unit tests for bounded-memory family & clan membership counting."""
+
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +10,8 @@ from efi_db_build.count_families import count_families
 
 
 class TestCountFamilies(unittest.TestCase):
+    """Tests for ``count_families`` deduplication and legacy off-by-one fixes."""
+
     def test_fixes_off_by_one_and_empty_seed_inflation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -14,7 +20,7 @@ class TestCountFamilies(unittest.TestCase):
                 "PF00001\tA1\t1\t10\n"
                 "PF00001\tA1\t20\t30\n"  # repeated domain on A1
                 "PF00001\tA2\t1\t10\n"
-                "PF00002\tA3\t5\t15\n",  # singleton family (legacy reported 0!)
+                "PF00002\tA3\t5\t15\n",  # singleton family (legacy reported 0)
                 encoding="utf-8",
             )
             uniref = td_p / "uniref.tab"

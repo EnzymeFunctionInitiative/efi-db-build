@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import datetime as dt
 import json
+import os
+import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .io_utils import (
     extract_fasta_id,
@@ -18,34 +22,214 @@ from .io_utils import (
 )
 
 
+def add_args(parser: argparse.ArgumentParser) -> None:
+    """
+    Register CLI arguments for custom/hybrid annotation ingestion.
+
+    Parameters
+    ----------
+        parser
+            Argument parser instance to populate with options
+    """
+    parser.add_argument(
+        "--fasta",
+        nargs="+",
+        required=True,
+        help="One or more FASTA[.gz] files",
+    )
+    parser.add_argument(
+        "--output",
+        required=True,
+        help="Output annotations.tab path",
+    )
+    parser.add_argument(
+        "--metadata",
+        help="Optional TSV/CSV/JSONL metadata file",
+    )
+    parser.add_argument(
+        "--metadata-format",
+        choices=["auto", "tsv", "csv", "jsonl"],
+        default="auto",
+        help="Metadata file format (auto infers from filename suffix)",
+    )
+    parser.add_argument(
+        "--metadata-schema",
+        help="Optional metadata_schema.json path",
+    )
+    parser.add_argument(
+        "--base-annotations",
+        help="Optional existing annotations.tab for hybrid mode",
+    )
+    parser.add_argument(
+        "--collision-policy",
+        choices=["error", "prefer_custom", "prefer_uniprot"],
+        default="error",
+        help="How to resolve duplicate accessions in hybrid mode",
+    )
+    parser.add_argument(
+        "--accession-max-len",
+        type=int,
+        default=64,
+        help="Maximum allowed accession string length",
+    )
+    parser.add_argument(
+        "--id-parser",
+        choices=["uniprot", "first_token", "regex"],
+        default="first_token",
+        help="Strategy used to extract sequence IDs from FASTA headers",
+    )
+    parser.add_argument(
+        "--id-regex",
+        help="Regex with capture group when --id-parser=regex",
+    )
+    parser.add_argument(
+        "--fragment-ids",
+        help="Optional output fragment_ids.list",
+    )
+    parser.add_argument(
+        "--out-metadata-schema",
+        help="Optional output metadata_schema.tab",
+    )
+    parser.add_argument(
+        "--out-dataset-info",
+        help="Optional output dataset_info.tab",
+    )
+    parser.add_argument(
+        "--dataset-mode",
+        default="custom",
+        help="Dataset mode recorded in dataset_info.tab",
+    )
+    parser.add_argument(
+        "--dataset-name",
+        default="custom",
+        help="Fallback dataset name recorded in dataset_info.tab",
+    )
+
+
+def create_parser() -> argparse.ArgumentParser:
+    """Create and configure the CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Ingest custom/hybrid FASTA + metadata into annotations.tab",
+    )
+    add_args(parser)
+    return parser
+
+
+def check_args(args: argparse.Namespace) -> argparse.Namespace:
+    """
+    Validate parsed CLI arguments and normalize filesystem paths.
+
+    Parameters
+    ----------
+        args
+            Parsed command-line arguments from create_parser()
+
+    Returns
+    -------
+        Validated arguments with normalized absolute paths
+    """
+    fail = False
+
+    for fasta_path in args.fasta:
+        if not os.path.isfile(fasta_path):
+            print(f"Error: input FASTA file not found: {fasta_path}", file=sys.stderr)
+            fail = True
+
+    optional_input_flags = (
+        ("metadata", "--metadata"),
+        ("metadata_schema", "--metadata-schema"),
+        ("base_annotations", "--base-annotations"),
+    )
+    for attr, flag in optional_input_flags:
+        val = getattr(args, attr)
+        if val is not None and not os.path.isfile(val):
+            print(f"Error: {flag} file not found: {val}", file=sys.stderr)
+            fail = True
+
+    if args.accession_max_len < 1:
+        print(
+            f"Error: --accession-max-len must be >= 1, got {args.accession_max_len}",
+            file=sys.stderr,
+        )
+        fail = True
+
+    if args.id_parser == "regex" and not args.id_regex:
+        print("Error: --id-regex is required when --id-parser=regex", file=sys.stderr)
+        fail = True
+
+    if fail:
+        sys.exit(1)
+
+    args.fasta = [os.path.abspath(path) for path in args.fasta]
+    args.output = os.path.abspath(args.output)
+
+    for attr in (
+        "metadata",
+        "metadata_schema",
+        "base_annotations",
+        "fragment_ids",
+        "out_metadata_schema",
+        "out_dataset_info",
+    ):
+        val = getattr(args, attr)
+        if val is not None:
+            setattr(args, attr, os.path.abspath(val))
+
+    return args
+
+
 def _iter_fasta_lengths(
     fasta_paths: Iterable[str | Path],
     id_parser: str,
     id_regex: str | None,
 ) -> list[tuple[str, int]]:
-    """Stream FASTA file(s) and return ordered (accession, seq_len) pairs."""
+    """
+    Stream FASTA file(s) and return ordered ``(accession, seq_len)`` pairs.
+
+    Parameters
+    ----------
+        fasta_paths
+            Input FASTA[.gz] file paths
+        id_parser
+            Header ID extraction strategy
+        id_regex
+            Optional regex used when ``id_parser == "regex"``
+
+    Returns
+    -------
+        Ordered list of ``(accession, sequence_length)`` pairs
+    """
     records: list[tuple[str, int]] = []
+
     for fpath in fasta_paths:
         cur_id: str | None = None
         cur_len = 0
+
         with open_text_read(fpath) as fh:
             for raw in fh:
                 line = raw.strip()
                 if not line:
                     continue
+
                 if line.startswith(">"):
                     if cur_id is not None:
                         records.append((cur_id, cur_len))
                     cur_id = extract_fasta_id(line, parser=id_parser, regex=id_regex)
                     if not cur_id:
-                        raise ValueError(f"Failed to extract sequence ID from header: {line}")
+                        raise ValueError(
+                            f"Failed to extract sequence ID from header: {line}",
+                        )
                     if "\t" in cur_id or "\n" in cur_id:
-                        raise ValueError(f"Invalid whitespace in sequence ID: {cur_id!r}")
+                        raise ValueError(
+                            f"Invalid whitespace in sequence ID: {cur_id!r}",
+                        )
                     cur_len = 0
                 else:
                     cur_len += len(line)
+
         if cur_id is not None:
             records.append((cur_id, cur_len))
+
     return records
 
 
@@ -54,11 +238,30 @@ def _load_metadata_records(
     id_column: str,
     fmt: str = "auto",
 ) -> dict[str, dict[str, Any]]:
-    """Load TSV, CSV, or JSONL metadata keyed by id_column."""
+    """
+    Load TSV, CSV, or JSONL metadata rows keyed by ``id_column``.
+
+    Parameters
+    ----------
+        metadata_path
+            Path to metadata file (plain or ``.gz``)
+        id_column
+            Column or JSON property name containing the sequence accession
+        fmt
+            Explicit format (``"tsv"``, ``"csv"``, ``"jsonl"``) or ``"auto"``
+
+    Returns
+    -------
+        Dictionary mapping accession string to raw row dictionary
+    """
     p = Path(metadata_path)
     if fmt == "auto":
         name_lower = p.name.lower()
-        if name_lower.endswith(".jsonl") or name_lower.endswith(".jsonl.gz") or name_lower.endswith(".ndjson"):
+        if (
+            name_lower.endswith(".jsonl")
+            or name_lower.endswith(".jsonl.gz")
+            or name_lower.endswith(".ndjson")
+        ):
             fmt = "jsonl"
         elif name_lower.endswith(".csv") or name_lower.endswith(".csv.gz"):
             fmt = "csv"
@@ -66,6 +269,7 @@ def _load_metadata_records(
             fmt = "tsv"
 
     records: dict[str, dict[str, Any]] = {}
+
     with open_text_read(p) as fh:
         if fmt == "jsonl":
             for raw in fh:
@@ -75,7 +279,9 @@ def _load_metadata_records(
                 row = json.loads(line)
                 key = str(row.get(id_column, "")).strip()
                 if not key:
-                    raise ValueError(f"Missing id_column '{id_column}' in JSONL row: {line}")
+                    raise ValueError(
+                        f"Missing id_column '{id_column}' in JSONL row: {line}",
+                    )
                 records[key] = row
         else:
             delim = "," if fmt == "csv" else "\t"
@@ -83,25 +289,33 @@ def _load_metadata_records(
             for row in reader:
                 key = str(row.get(id_column, "") or "").strip()
                 if not key:
-                    raise ValueError(f"Missing id_column '{id_column}' in {fmt.upper()} row: {row}")
+                    raise ValueError(
+                        f"Missing id_column '{id_column}' in {fmt.upper()} row: {row}",
+                    )
                 records[key] = dict(row)
+
     return records
 
 
 def _parse_bool_flag(val: Any) -> int:
+    """Normalize boolean-like metadata values into SQL flag 0 or 1."""
     if val is None or val == "":
         return 0
     if isinstance(val, bool):
         return 1 if val else 0
+
     s = str(val).strip().lower()
     if s in {"1", "true", "yes", "y", "reviewed", "fragment"}:
         return 1
+
     return 0
 
 
 def _parse_int(val: Any, default: int = 0) -> int:
+    """Parse integer taxonomy ID with fallback default on missing/invalid input."""
     if val is None or val == "":
         return default
+
     try:
         return int(val)
     except (TypeError, ValueError):
@@ -112,8 +326,22 @@ def _format_custom_metadata(
     raw_row: dict[str, Any],
     schema: dict[str, Any],
 ) -> dict[str, Any]:
-    """Convert raw metadata row to canonical JSON dict according to schema."""
+    """
+    Convert a raw custom metadata row to a canonical JSON dict using ``schema``.
+
+    Parameters
+    ----------
+        raw_row
+            Input metadata dictionary for one accession
+        schema
+            Parsed ``metadata_schema.json`` dictionary
+
+    Returns
+    -------
+        Formatted metadata dictionary keyed by ``json_key``
+    """
     out: dict[str, Any] = {}
+
     for fdef in schema.get("fields", []):
         src = fdef["source_col"]
         jkey = fdef["json_key"]
@@ -170,7 +398,47 @@ def ingest_custom_annotations(
     dataset_mode: str = "custom",
     dataset_name: str = "custom",
 ) -> int:
-    """Ingest custom FASTA + metadata (and optional base annotations in hybrid mode)."""
+    """
+    Ingest custom FASTA and metadata (with optional base annotations in hybrid mode).
+
+    Parameters
+    ----------
+        fasta_paths
+            Custom FASTA[.gz] input paths
+        output_path
+            Destination ``annotations.tab`` path
+        metadata_path
+            Optional TSV, CSV, or JSONL metadata file
+        metadata_format
+            Metadata format (``"auto"``, ``"tsv"``, ``"csv"``, ``"jsonl"``)
+        schema_path
+            Optional ``metadata_schema.json`` describing columns and types
+        base_annotations_path
+            Optional UniProt ``annotations.tab`` merged in hybrid mode
+        collision_policy
+            Collision policy when base and custom share an accession
+            (``"error"``, ``"prefer_custom"``, ``"prefer_uniprot"``)
+        accession_max_len
+            Maximum permitted accession length across all rows
+        id_parser
+            Header ID extraction strategy
+        id_regex
+            Regex pattern when ``id_parser == "regex"``
+        fragment_ids_path
+            Optional destination ``fragment_ids.list`` path
+        out_metadata_schema_path
+            Optional destination ``metadata_schema.tab`` path
+        out_dataset_info_path
+            Optional destination ``dataset_info.tab`` path
+        dataset_mode
+            Mode label written to ``dataset_info.tab``
+        dataset_name
+            Dataset name fallback when schema omits ``dataset_name``
+
+    Returns
+    -------
+        Total number of annotation rows written
+    """
     schema: dict[str, Any] = {}
     if schema_path:
         with open_text_read(schema_path) as sfh:
@@ -184,16 +452,22 @@ def ingest_custom_annotations(
 
     meta_rows: dict[str, dict[str, Any]] = {}
     if metadata_path:
-        meta_rows = _load_metadata_records(metadata_path, id_column=id_col, fmt=metadata_format)
+        meta_rows = _load_metadata_records(
+            metadata_path,
+            id_column=id_col,
+            fmt=metadata_format,
+        )
 
     seqs = _iter_fasta_lengths(fasta_paths, id_parser=id_parser, id_regex=id_regex)
 
     custom_rows: dict[str, tuple[str, int]] = {}
     ordered_custom_ids: list[str] = []
+
     for acc, seq_len in seqs:
         if len(acc) > accession_max_len:
             raise ValueError(
-                f"Accession '{acc}' length ({len(acc)}) exceeds --accession-max-len={accession_max_len}"
+                f"Accession '{acc}' length ({len(acc)}) exceeds "
+                f"--accession-max-len={accession_max_len}",
             )
         if acc in custom_rows:
             raise ValueError(f"Duplicate accession '{acc}' in custom FASTA input")
@@ -202,72 +476,85 @@ def ingest_custom_annotations(
         status = _parse_bool_flag(raw.get(status_col))
         is_frag = _parse_bool_flag(raw.get(frag_col))
         tax_id = _parse_int(raw.get(tax_col), default=0)
+
         if schema.get("fields"):
             meta_json = json_dumps_canonical(_format_custom_metadata(raw, schema))
         elif raw:
             cleaned = {
-                k: xgmml_sanitize(str(v), strip_brackets=True) if isinstance(v, str) else v
+                k: xgmml_sanitize(str(v), strip_brackets=True)
+                if isinstance(v, str)
+                else v
                 for k, v in raw.items()
-                if k not in {id_col, status_col, frag_col, tax_col} and v not in {None, ""}
+                if k not in {id_col, status_col, frag_col, tax_col}
+                and v not in {None, ""}
             }
             meta_json = json_dumps_canonical(cleaned)
         else:
             meta_json = "{}"
 
-        line = "\t".join([acc, str(status), str(is_frag), str(seq_len), str(tax_id), meta_json])
+        line = "\t".join(
+            [acc, str(status), str(is_frag), str(seq_len), str(tax_id), meta_json],
+        )
         custom_rows[acc] = (line, is_frag)
         ordered_custom_ids.append(acc)
 
     written = 0
-    frag_fh = open_text_write(fragment_ids_path) if fragment_ids_path else None
-    frag_stream = frag_fh.__enter__() if frag_fh is not None else None
-    try:
-        with open_text_write(output_path) as out_fh:
-            seen_base: set[str] = set()
-            if base_annotations_path:
-                with open_text_read(base_annotations_path) as bfh:
-                    for raw_line in bfh:
-                        line = raw_line.rstrip("\r\n")
-                        if not line:
-                            continue
-                        parts = line.split("\t")
-                        acc = parts[0]
-                        if len(acc) > accession_max_len:
+
+    with contextlib.ExitStack() as stack:
+        frag_stream = (
+            stack.enter_context(open_text_write(fragment_ids_path))
+            if fragment_ids_path
+            else None
+        )
+        out_fh = stack.enter_context(open_text_write(output_path))
+        seen_base: set[str] = set()
+
+        # Stream base UniProt annotations first in hybrid mode and resolve any accession collisions
+        if base_annotations_path:
+            with open_text_read(base_annotations_path) as bfh:
+                for raw_line in bfh:
+                    line = raw_line.rstrip("\r\n")
+                    if not line:
+                        continue
+
+                    parts = line.split("\t")
+                    acc = parts[0]
+                    if len(acc) > accession_max_len:
+                        raise ValueError(
+                            f"Base accession '{acc}' length ({len(acc)}) exceeds "
+                            f"--accession-max-len={accession_max_len}",
+                        )
+
+                    if acc in custom_rows:
+                        if collision_policy == "error":
                             raise ValueError(
-                                f"Base accession '{acc}' length ({len(acc)}) exceeds --accession-max-len={accession_max_len}"
+                                f"Accession collision on '{acc}' between base and custom inputs",
                             )
-                        if acc in custom_rows:
-                            if collision_policy == "error":
-                                raise ValueError(
-                                    f"Accession collision on '{acc}' between base and custom inputs"
-                                )
-                            if collision_policy == "prefer_custom":
-                                cline, cfrag = custom_rows[acc]
-                                out_fh.write(cline + "\n")
-                                if frag_stream is not None and cfrag:
-                                    frag_stream.write(acc + "\n")
-                                seen_base.add(acc)
-                                written += 1
-                                continue
-                            # prefer_uniprot: keep base line, skip custom below
+                        if collision_policy == "prefer_custom":
+                            cline, cfrag = custom_rows[acc]
+                            out_fh.write(cline + "\n")
+                            if frag_stream is not None and cfrag:
+                                frag_stream.write(acc + "\n")
                             seen_base.add(acc)
+                            written += 1
+                            continue
+                        # prefer_uniprot keeps the base row and skips the custom entry below
+                        seen_base.add(acc)
 
-                        out_fh.write(line + "\n")
-                        if frag_stream is not None and len(parts) >= 3 and parts[2] == "1":
-                            frag_stream.write(acc + "\n")
-                        written += 1
+                    out_fh.write(line + "\n")
+                    if frag_stream is not None and len(parts) >= 3 and parts[2] == "1":
+                        frag_stream.write(acc + "\n")
+                    written += 1
 
-            for acc in ordered_custom_ids:
-                if acc in seen_base:
-                    continue
-                cline, cfrag = custom_rows[acc]
-                out_fh.write(cline + "\n")
-                if frag_stream is not None and cfrag:
-                    frag_stream.write(acc + "\n")
-                written += 1
-    finally:
-        if frag_fh is not None:
-            frag_fh.__exit__(None, None, None)
+        for acc in ordered_custom_ids:
+            if acc in seen_base:
+                continue
+
+            cline, cfrag = custom_rows[acc]
+            out_fh.write(cline + "\n")
+            if frag_stream is not None and cfrag:
+                frag_stream.write(acc + "\n")
+            written += 1
 
     if out_metadata_schema_path and schema.get("fields"):
         with open_text_write(out_metadata_schema_path) as mfh:
@@ -275,7 +562,11 @@ def ingest_custom_annotations(
                 jkey = fdef["json_key"]
                 dname = fdef.get("display_name", jkey)
                 ftype = fdef.get("type", "str")
-                is_list = "1" if fdef.get("is_list", False) or ftype == "array" else "0"
+                is_list = (
+                    "1"
+                    if fdef.get("is_list", False) or ftype == "array"
+                    else "0"
+                )
                 mfh.write(f"{jkey}\t{dname}\t{ftype}\t{is_list}\n")
 
     if out_dataset_info_path:
@@ -292,32 +583,22 @@ def ingest_custom_annotations(
     return written
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ingest custom/hybrid FASTA + metadata into annotations.tab")
-    parser.add_argument("--fasta", nargs="+", required=True, help="One or more FASTA[.gz] files")
-    parser.add_argument("--output", required=True, help="Output annotations.tab path")
-    parser.add_argument("--metadata", help="Optional TSV/CSV/JSONL metadata file")
-    parser.add_argument("--metadata-format", choices=["auto", "tsv", "csv", "jsonl"], default="auto")
-    parser.add_argument("--metadata-schema", help="Optional metadata_schema.json path")
-    parser.add_argument("--base-annotations", help="Optional existing annotations.tab for hybrid mode")
-    parser.add_argument(
-        "--collision-policy",
-        choices=["error", "prefer_custom", "prefer_uniprot"],
-        default="error",
-    )
-    parser.add_argument("--accession-max-len", type=int, default=64)
-    parser.add_argument("--id-parser", choices=["uniprot", "first_token", "regex"], default="first_token")
-    parser.add_argument("--id-regex", help="Regex with capture group when --id-parser=regex")
-    parser.add_argument("--fragment-ids", help="Optional output fragment_ids.list")
-    parser.add_argument("--out-metadata-schema", help="Optional output metadata_schema.tab")
-    parser.add_argument("--out-dataset-info", help="Optional output dataset_info.tab")
-    parser.add_argument("--dataset-mode", default="custom")
-    parser.add_argument("--dataset-name", default="custom")
-    return parser
-
-
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    """
+    Parse CLI arguments and ingest custom/hybrid annotations.
+
+    Parameters
+    ----------
+        argv
+            Optional argument vector; defaults to sys.argv when None
+
+    Returns
+    -------
+        Process exit status code (0 on success)
+    """
+    parser = create_parser()
+    args = check_args(parser.parse_args(argv))
+
     ingest_custom_annotations(
         fasta_paths=args.fasta,
         output_path=args.output,
@@ -335,6 +616,7 @@ def main(argv: list[str] | None = None) -> int:
         dataset_mode=args.dataset_mode,
         dataset_name=args.dataset_name,
     )
+
     return 0
 
 

@@ -1,3 +1,7 @@
+"""Unit tests for streaming UniProtKB .dat annotation parsing."""
+
+from __future__ import annotations
+
 import gzip
 import json
 import tempfile
@@ -5,7 +9,6 @@ import unittest
 from pathlib import Path
 
 from efi_db_build.parse_annotations import parse_uniprot_dat
-
 
 SAMPLE_TREMBL = """\
 ID   A0A001_TEST             Unreviewed;       120 AA.
@@ -47,6 +50,8 @@ DR   PDB; 1XYZ; X-ray; 2.0 A; A=1-250.
 
 
 class TestParseAnnotations(unittest.TestCase):
+    """Regression suite for ``parse_uniprot_dat`` and legacy behavioral fixes."""
+
     def test_legacy_fixes_and_xgmml_escaping(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -83,7 +88,10 @@ class TestParseAnnotations(unittest.TestCase):
             )
             self.assertEqual(count, 2)
 
-            rows = [line.split("\t") for line in out_tab.read_text(encoding="utf-8").splitlines()]
+            rows = [
+                line.split("\t")
+                for line in out_tab.read_text(encoding="utf-8").splitlines()
+            ]
             self.assertEqual(len(rows), 2)
 
             # Row 1: TrEMBL fragment
@@ -114,7 +122,10 @@ class TestParseAnnotations(unittest.TestCase):
             self.assertNotIn("gd", m2)
 
             self.assertEqual(frag_list.read_text(encoding="utf-8").splitlines(), ["A0A001"])
-            self.assertEqual(prot_tab.read_text(encoding="utf-8").splitlines(), ["UP000000625\tA0A001"])
+            self.assertEqual(
+                prot_tab.read_text(encoding="utf-8").splitlines(),
+                ["UP000000625\tA0A001"],
+            )
 
     def test_alphafold_v6_numeric_duplicates_brenda_and_gn_fallback(self) -> None:
         sample = """\
@@ -144,9 +155,10 @@ GN   Synonyms=alt1, alt2; OrderedLocusNames=OL1;
                     "P99999,1,100,AF-P99999-F1,4\r\n"
                     "A0AA47KVD5,1,221,AF-0000000365842984,1\r\n"
                     "P99999,1,100,AF-P99999-F2,4\r\n"
-                ).encode("utf-8")
+                ).encode("utf-8"),
             )
             out_tab = td_p / "annotations.tab"
+
             count = parse_uniprot_dat(
                 dat_paths=[dat_p],
                 output_path=out_tab,
@@ -154,7 +166,11 @@ GN   Synonyms=alt1, alt2; OrderedLocusNames=OL1;
                 pack_json=True,
             )
             self.assertEqual(count, 2)
-            rows = [line.split("\t") for line in out_tab.read_text(encoding="utf-8").splitlines()]
+
+            rows = [
+                line.split("\t")
+                for line in out_tab.read_text(encoding="utf-8").splitlines()
+            ]
             m1 = json.loads(rows[0][5])
             self.assertEqual(m1["d"], "Inosine-5'-monophosphate dehydrogenase")
             self.assertEqual(m1["af"], "AF-0000000365842984")

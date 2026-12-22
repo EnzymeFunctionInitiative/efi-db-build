@@ -9,20 +9,20 @@ import json
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as _stdlib_et
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator, Optional
-
-try:
-    import orjson as _orjson
-except ImportError:  # pragma: no cover
-    _orjson = None
+from typing import Any
 
 try:
     from lxml import etree as _lxml_etree
 except ImportError:  # pragma: no cover
     _lxml_etree = None
 
-import xml.etree.ElementTree as _stdlib_et
+try:
+    import orjson as _orjson
+except ImportError:  # pragma: no cover
+    _orjson = None
 
 _PIGZ_BIN = shutil.which("pigz")
 
@@ -32,10 +32,28 @@ def _is_gzip_path(path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def open_text_read(path: str | Path, encoding: str = "utf-8") -> Iterator[io.TextIOBase]:
-    """Open plain or gzipped text files for streaming line-by-line reads."""
+def open_text_read(
+    path: str | Path,
+    encoding: str = "utf-8",
+) -> Iterator[io.TextIOBase]:
+    """
+    Open plain or gzipped text files for streaming line-by-line reads.
+
+    Parameters
+    ----------
+        path
+            Path to a plain-text or gzipped input file
+        encoding
+            Character encoding used when decoding the text stream
+
+    Returns
+    -------
+        Context-managed readable text stream
+    """
     p = Path(path)
+
     if _is_gzip_path(p) and _PIGZ_BIN:
+        # Prefer pigz when available so multi-GB .dat.gz/.xml.gz files decompress off-thread
         proc = subprocess.Popen(
             [_PIGZ_BIN, "-dc", str(p)],
             stdout=subprocess.PIPE,
@@ -43,6 +61,7 @@ def open_text_read(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Tex
         )
         assert proc.stdout is not None
         wrapper = io.TextIOWrapper(proc.stdout, encoding=encoding, errors="replace")
+
         try:
             yield wrapper
         finally:
@@ -50,9 +69,11 @@ def open_text_read(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Tex
                 wrapper.close()
             except Exception:
                 pass
+
             stderr_bytes = proc.stderr.read() if proc.stderr else b""
             if proc.stderr:
                 proc.stderr.close()
+
             ret = proc.wait()
             if ret != 0:
                 err = stderr_bytes.decode("utf-8", errors="replace").strip()
@@ -67,8 +88,20 @@ def open_text_read(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Tex
 
 @contextlib.contextmanager
 def open_binary_read(path: str | Path) -> Iterator[Any]:
-    """Open plain or gzipped files as a binary stream (ideal for XML iterparse)."""
+    """
+    Open plain or gzipped files as a binary stream (ideal for XML iterparse).
+
+    Parameters
+    ----------
+        path
+            Path to a plain or gzipped binary input file
+
+    Returns
+    -------
+        Context-managed readable binary stream
+    """
     p = Path(path)
+
     if _is_gzip_path(p) and _PIGZ_BIN:
         proc = subprocess.Popen(
             [_PIGZ_BIN, "-dc", str(p)],
@@ -76,6 +109,7 @@ def open_binary_read(path: str | Path) -> Iterator[Any]:
             stderr=subprocess.PIPE,
         )
         assert proc.stdout is not None
+
         try:
             yield proc.stdout
         finally:
@@ -83,6 +117,7 @@ def open_binary_read(path: str | Path) -> Iterator[Any]:
             stderr_bytes = proc.stderr.read() if proc.stderr else b""
             if proc.stderr:
                 proc.stderr.close()
+
             ret = proc.wait()
             if ret != 0:
                 err = stderr_bytes.decode("utf-8", errors="replace").strip()
@@ -96,10 +131,27 @@ def open_binary_read(path: str | Path) -> Iterator[Any]:
 
 
 @contextlib.contextmanager
-def open_text_write(path: str | Path, encoding: str = "utf-8") -> Iterator[io.TextIOBase]:
-    """Open plain or gzipped text files for UTF-8 LF-terminated writes."""
+def open_text_write(
+    path: str | Path,
+    encoding: str = "utf-8",
+) -> Iterator[io.TextIOBase]:
+    """
+    Open plain or gzipped text files for UTF-8 LF-terminated writes.
+
+    Parameters
+    ----------
+        path
+            Destination file path (parent directories are created automatically)
+        encoding
+            Character encoding used when writing text
+
+    Returns
+    -------
+        Context-managed writable text stream
+    """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
+
     if _is_gzip_path(p) and _PIGZ_BIN:
         with open(p, "wb") as raw_out:
             proc = subprocess.Popen(
@@ -110,6 +162,7 @@ def open_text_write(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Te
             )
             assert proc.stdin is not None
             wrapper = io.TextIOWrapper(proc.stdin, encoding=encoding, newline="\n")
+
             try:
                 yield wrapper
             finally:
@@ -118,9 +171,11 @@ def open_text_write(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Te
                     wrapper.close()
                 except Exception:
                     pass
+
                 stderr_bytes = proc.stderr.read() if proc.stderr else b""
                 if proc.stderr:
                     proc.stderr.close()
+
                 ret = proc.wait()
                 if ret != 0:
                     err = stderr_bytes.decode("utf-8", errors="replace").strip()
@@ -134,32 +189,82 @@ def open_text_write(path: str | Path, encoding: str = "utf-8") -> Iterator[io.Te
 
 
 def json_dumps_canonical(obj: dict[str, Any]) -> str:
-    """Serialize a dict as compact canonical JSON with sorted keys."""
+    """
+    Serialize a dictionary as compact canonical JSON with sorted keys.
+
+    Parameters
+    ----------
+        obj
+            Mapping to serialize to a single-line JSON string
+
+    Returns
+    -------
+        Compact JSON string with sorted keys and no whitespace separators
+    """
     if _orjson is not None:
         return _orjson.dumps(obj, option=_orjson.OPT_SORT_KEYS).decode("utf-8")
+
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def strip_xml_ns(tag: str) -> str:
-    """Strip '{namespace}' prefix from an ElementTree/lxml tag name."""
+    """
+    Strip a '{namespace}' prefix from an ElementTree or lxml tag name.
+
+    Parameters
+    ----------
+        tag
+            Raw XML tag name possibly prefixed with a Clark-notation namespace
+
+    Returns
+    -------
+        Local element name without namespace URI
+    """
     if tag.startswith("{"):
         idx = tag.find("}")
         if idx != -1:
             return tag[idx + 1 :]
+
     return tag
 
 
-def iterparse_xml(binary_stream: Any, events: tuple[str, ...] = ("end",)) -> Iterator[tuple[str, Any]]:
-    """Streaming XML iterparse using lxml when available, else stdlib ElementTree."""
+def iterparse_xml(
+    binary_stream: Any,
+    events: tuple[str, ...] = ("end",),
+) -> Iterator[tuple[str, Any]]:
+    """
+    Stream XML parser events using lxml when available, else stdlib ElementTree.
+
+    Parameters
+    ----------
+        binary_stream
+            Open readable binary stream positioned at XML document start
+        events
+            ElementTree event names to yield
+
+    Returns
+    -------
+        Iterator of (event, element) pairs
+    """
     if _lxml_etree is not None:
         return iter(_lxml_etree.iterparse(binary_stream, events=events, huge_tree=True))
+
     return iter(_stdlib_et.iterparse(binary_stream, events=events))
 
 
 def clear_xml_element(elem: Any) -> None:
-    """Release memory for processed XML elements in streaming iterparse."""
+    """
+    Release memory for processed XML elements during streaming iterparse.
+
+    Parameters
+    ----------
+        elem
+            Processed XML element whose children and preceding siblings can be freed
+    """
     elem.clear()
+
     if _lxml_etree is not None:
+        # Prune already-consumed sibling elements in lxml to keep RAM flat on multi-GB XML
         while elem.getprevious() is not None:
             parent = elem.getparent()
             if parent is None:
@@ -168,29 +273,57 @@ def clear_xml_element(elem: Any) -> None:
 
 
 def xgmml_sanitize(text: str, strip_brackets: bool = False) -> str:
-    """Sanitize text for Cytoscape XGMML attributes (replace '&' with 'and').
+    """
+    Sanitize text for Cytoscape XGMML attributes (replace '&' with 'and').
 
     Retained intentionally from legacy make_annotations_table.pl because
     downstream Cytoscape XGMML consumers do not tolerate unescaped '&'.
+
+    Parameters
+    ----------
+        text
+            Raw metadata attribute string
+        strip_brackets
+            When True, also strip '<' and '>' characters
+
+    Returns
+    -------
+        Sanitized string safe for downstream XGMML emission
     """
     if not text:
         return text
+
     out = text.replace("&", "and")
     if strip_brackets:
         out = out.replace("<", "").replace(">", "")
+
     return out
 
 
 def extract_fasta_id(
     header_line: str,
     parser: str = "uniprot",
-    regex: Optional[str] = None,
+    regex: str | None = None,
 ) -> str:
-    """Extract sequence accession ID from a FASTA header line.
+    """
+    Extract sequence accession ID from a FASTA header line.
 
     # LEGACY_FIX: explicit-fasta-accession-parser — Replaces legacy Perl regex
     # m/^\\>.*?([A-Z0-9]+)/ which broke on headers like '>UniRef100_Q6GZX4'
     # (matching 'U') and custom proprietary accessions.
+
+    Parameters
+    ----------
+        header_line
+            FASTA header line (with or without leading '>')
+        parser
+            Header ID extraction strategy ("uniprot", "first_token", or "regex")
+        regex
+            Regular expression with optional capture group when parser="regex"
+
+    Returns
+    -------
+        Extracted sequence accession string, or empty string if unmatched
     """
     raw = header_line[1:] if header_line.startswith(">") else header_line
     raw = raw.strip()

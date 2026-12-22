@@ -10,5 +10,6 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
 
 from efi_db_build.parse_taxonomy import main
 
+
 if __name__ == "__main__":
     raise SystemExit(main())

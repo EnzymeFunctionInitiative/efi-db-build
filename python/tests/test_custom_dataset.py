@@ -1,3 +1,7 @@
+"""Unit tests for custom and hybrid FASTA + metadata ingestion."""
+
+from __future__ import annotations
+
 import json
 import tempfile
 import unittest
@@ -7,6 +11,8 @@ from efi_db_build.ingest_custom_annotations import ingest_custom_annotations
 
 
 class TestCustomDataset(unittest.TestCase):
+    """Tests for custom schemas, XGMML escaping, and hybrid collision policies."""
+
     def test_custom_fasta_tsv_schema_and_xgmml(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
@@ -38,11 +44,31 @@ class TestCustomDataset(unittest.TestCase):
                             "taxonomy_id_col": "tax_id",
                         },
                         "fields": [
-                            {"source_col": "description", "json_key": "d", "display_name": "Description", "type": "str", "xgmml_escape": True},
-                            {"source_col": "project_tags", "json_key": "ptags", "display_name": "Project Tags", "type": "array", "is_list": True, "list_delim": ";", "xgmml_escape": True},
-                            {"source_col": "assay_score", "json_key": "ascore", "display_name": "Score", "type": "float", "xgmml_escape": False},
+                            {
+                                "source_col": "description",
+                                "json_key": "d",
+                                "display_name": "Description",
+                                "type": "str",
+                                "xgmml_escape": True,
+                            },
+                            {
+                                "source_col": "project_tags",
+                                "json_key": "ptags",
+                                "display_name": "Project Tags",
+                                "type": "array",
+                                "is_list": True,
+                                "list_delim": ";",
+                                "xgmml_escape": True,
+                            },
+                            {
+                                "source_col": "assay_score",
+                                "json_key": "ascore",
+                                "display_name": "Score",
+                                "type": "float",
+                                "xgmml_escape": False,
+                            },
                         ],
-                    }
+                    },
                 ),
                 encoding="utf-8",
             )
@@ -65,14 +91,20 @@ class TestCustomDataset(unittest.TestCase):
             )
             self.assertEqual(n, 2)
 
-            rows = [line.split("\t") for line in out_anno.read_text(encoding="utf-8").splitlines()]
+            rows = [
+                line.split("\t")
+                for line in out_anno.read_text(encoding="utf-8").splitlines()
+            ]
             self.assertEqual(rows[0][:5], ["PROP_ENZYME_00000001", "1", "0", "15", "0"])
             m0 = json.loads(rows[0][5])
             self.assertEqual(m0["d"], "Oxidoreductase and cofactor")
             self.assertEqual(m0["ptags"], "alpha,beta")
             self.assertEqual(m0["ascore"], 9.5)
 
-            self.assertEqual(out_frags.read_text(encoding="utf-8").splitlines(), ["PROP_ENZYME_00000002"])
+            self.assertEqual(
+                out_frags.read_text(encoding="utf-8").splitlines(),
+                ["PROP_ENZYME_00000002"],
+            )
             ms_lines = out_ms.read_text(encoding="utf-8").splitlines()
             self.assertIn("ptags\tProject Tags\tarray\t1", ms_lines)
             di_lines = out_di.read_text(encoding="utf-8").splitlines()
@@ -84,7 +116,10 @@ class TestCustomDataset(unittest.TestCase):
             fa = td_p / "c.fasta"
             fa.write_text(">P00001\nMKT\n>CUST_01\nACD\n", encoding="utf-8")
             base = td_p / "base.tab"
-            base.write_text('P00001\t1\t0\t99\t9606\t{"d":"Base"}\n', encoding="utf-8")
+            base.write_text(
+                'P00001\t1\t0\t99\t9606\t{"d":"Base"}\n',
+                encoding="utf-8",
+            )
 
             with self.assertRaises(ValueError):
                 ingest_custom_annotations(
