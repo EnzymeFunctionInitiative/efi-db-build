@@ -92,6 +92,27 @@ class TestUniRef(unittest.TestCase):
                 ],
             )
 
+    def test_merge_preserves_last_seen_rep_on_duplicate_member(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            m50 = td_p / "ur50.tab"
+            m90 = td_p / "ur90.tab"
+            merged = td_p / "uniref.tab"
+
+            # Later representative accession is lexicographically smaller than earlier rep
+            m50.write_text("Q9CS84\tA1XQY1\nA1XQY1\tA1XQY1\n", encoding="utf-8")
+            m90.write_text("P30260\tA2A6Q5\nA2A6Q5\tA2A6Q5\n", encoding="utf-8")
+
+            total = merge_uniref_tables(m50, m90, merged)
+            self.assertEqual(total, 2)
+            self.assertEqual(
+                merged.read_text(encoding="utf-8").splitlines(),
+                [
+                    "A1XQY1\tA1XQY1\t",
+                    "A2A6Q5\t\tA2A6Q5",
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
