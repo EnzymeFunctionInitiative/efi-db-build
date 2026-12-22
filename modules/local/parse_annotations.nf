@@ -1,4 +1,4 @@
-process PARSE_ANNOTATIONS {
+process parse_annotations {
     tag "annotations"
     label 'py_medium'
     publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "{annotations,proteomes}.tab"

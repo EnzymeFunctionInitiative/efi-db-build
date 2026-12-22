@@ -1,4 +1,4 @@
-process FILTER_FASTA_FRAGMENTS {
+process filter_fasta_fragments {
     tag "${prefix}"
     label 'py_medium'
 

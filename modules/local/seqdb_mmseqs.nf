@@ -1,4 +1,4 @@
-process SEQDB_MMSEQS {
+process seqdb_mmseqs {
     tag "${prefix}"
     label 'seqdb_mt'
     label 'mmseqs'

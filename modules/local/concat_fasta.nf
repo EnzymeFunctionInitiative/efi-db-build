@@ -1,4 +1,4 @@
-process CONCAT_FASTA {
+process concat_fasta {
     tag "${prefix}"
     label 'py_light'
 

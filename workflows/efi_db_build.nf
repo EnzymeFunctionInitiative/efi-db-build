@@ -3,7 +3,7 @@ include { CUSTOM_DATASET      } from '../subworkflows/custom_dataset'
 include { UNIREF              } from '../subworkflows/uniref'
 include { INTERPRO_FAMILIES   } from '../subworkflows/interpro_families'
 include { SEQUENCE_DBS        } from '../subworkflows/sequence_dbs'
-include { GENERATE_SQL        } from '../modules/local/generate_sql'
+include { generate_sql        } from '../modules/local/generate_sql'
 
 def resolveInput(override, baseDir, candidates, required = false) {
     if (override) {
@@ -181,6 +181,6 @@ workflow EFI_DB_BUILD {
     if (params.enable_sql) {
         def schema_f = file(params.schema_file, checkIfExists: true)
         def colors_f = file(params.colors_tab,  checkIfExists: true)
-        GENERATE_SQL(ch_all_tabs.collect(), colors_f, schema_f)
+        generate_sql(ch_all_tabs.collect(), colors_f, schema_f)
     }
 }

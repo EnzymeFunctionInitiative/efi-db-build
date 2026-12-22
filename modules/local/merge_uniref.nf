@@ -1,4 +1,4 @@
-process MERGE_UNIREF {
+process merge_uniref {
     tag "merge_uniref"
     label 'py_medium'
     publishDir "${params.output_dir}/output", mode: params.publish_mode

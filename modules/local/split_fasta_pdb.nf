@@ -1,4 +1,4 @@
-process SPLIT_FASTA_PDB {
+process split_fasta_pdb {
     tag "pdb_split"
     label 'py_medium'
     publishDir "${params.output_dir}/pdbblast", mode: params.publish_mode

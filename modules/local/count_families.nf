@@ -1,4 +1,4 @@
-process COUNT_FAMILIES {
+process count_families {
     tag "${db_name}"
     label 'py_heavy'
 

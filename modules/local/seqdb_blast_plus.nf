@@ -1,4 +1,4 @@
-process SEQDB_BLAST_PLUS {
+process seqdb_blast_plus {
     tag "${prefix}"
     label 'seqdb'
     label 'blast_plus'

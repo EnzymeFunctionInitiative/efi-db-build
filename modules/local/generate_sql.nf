@@ -1,4 +1,4 @@
-process GENERATE_SQL {
+process generate_sql {
     tag "generate_sql"
     label 'py_light'
     publishDir "${params.output_dir}/sql", mode: params.publish_mode, pattern: "*.sql"

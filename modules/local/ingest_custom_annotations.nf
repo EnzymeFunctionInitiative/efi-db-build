@@ -1,4 +1,4 @@
-process INGEST_CUSTOM_ANNOTATIONS {
+process ingest_custom_annotations {
     tag "${params.dataset_mode}"
     label 'py_medium'
     publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "{annotations.tab,metadata_schema.tab,dataset_info.tab}"

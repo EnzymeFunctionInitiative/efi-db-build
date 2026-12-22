@@ -1,10 +1,10 @@
-include { CONCAT_FASTA          } from '../modules/local/concat_fasta'
-include { FILTER_FASTA_FRAGMENTS} from '../modules/local/filter_fasta_fragments'
-include { SEQDB_BLAST_LEGACY    } from '../modules/local/seqdb_blast_legacy'
-include { SEQDB_BLAST_PLUS      } from '../modules/local/seqdb_blast_plus'
-include { SEQDB_DIAMOND         } from '../modules/local/seqdb_diamond'
-include { SEQDB_MMSEQS          } from '../modules/local/seqdb_mmseqs'
-include { SPLIT_FASTA_PDB       } from '../modules/local/split_fasta_pdb'
+include { concat_fasta          } from '../modules/local/concat_fasta'
+include { filter_fasta_fragments} from '../modules/local/filter_fasta_fragments'
+include { seqdb_blast_legacy    } from '../modules/local/seqdb_blast_legacy'
+include { seqdb_blast_plus      } from '../modules/local/seqdb_blast_plus'
+include { seqdb_diamond         } from '../modules/local/seqdb_diamond'
+include { seqdb_mmseqs          } from '../modules/local/seqdb_mmseqs'
+include { split_fasta_pdb       } from '../modules/local/split_fasta_pdb'
 
 workflow SEQUENCE_DBS {
     take:
@@ -13,37 +13,37 @@ workflow SEQUENCE_DBS {
     ch_fragment_ids       // path(fragment_ids.list)
 
     main:
-    CONCAT_FASTA(ch_combined_sources)
+    concat_fasta(ch_combined_sources)
 
-    ch_base_fastas = CONCAT_FASTA.out.fasta.mix(ch_uniref_fastas)
+    ch_base_fastas = concat_fasta.out.fasta.mix(ch_uniref_fastas)
 
     ch_nonempty_frags = ch_fragment_ids.filter { f ->
         !params.skip_nf_if_no_fragments || f.size() > 0
     }
 
-    FILTER_FASTA_FRAGMENTS(ch_base_fastas, ch_nonempty_frags.first())
+    filter_fasta_fragments(ch_base_fastas, ch_nonempty_frags.first())
 
-    ch_all_fastas = ch_base_fastas.mix(FILTER_FASTA_FRAGMENTS.out.fasta)
+    ch_all_fastas = ch_base_fastas.mix(filter_fasta_fragments.out.fasta)
 
     def backends = params.seqdb_backends
         ? params.seqdb_backends.split(',').collect { it.trim().toLowerCase() }.findAll { it }
         : []
 
     if ('blast_legacy' in backends) {
-        SEQDB_BLAST_LEGACY(ch_all_fastas)
+        seqdb_blast_legacy(ch_all_fastas)
     }
     if ('blast_plus' in backends) {
-        SEQDB_BLAST_PLUS(ch_all_fastas)
+        seqdb_blast_plus(ch_all_fastas)
     }
     if ('diamond' in backends) {
-        SEQDB_DIAMOND(ch_all_fastas)
+        seqdb_diamond(ch_all_fastas)
     }
     if ('mmseqs' in backends) {
-        SEQDB_MMSEQS(ch_all_fastas)
+        seqdb_mmseqs(ch_all_fastas)
     }
 
     if (params.build_pdb_blast) {
-        ch_combined_only = CONCAT_FASTA.out.fasta.map { _prefix, f -> f }
-        SPLIT_FASTA_PDB(ch_combined_only)
+        ch_combined_only = concat_fasta.out.fasta.map { _prefix, f -> f }
+        split_fasta_pdb(ch_combined_only)
     }
 }

@@ -1,4 +1,4 @@
-process BUILD_FAMILY_INFO {
+process build_family_info {
     tag "family_info"
     label 'py_light'
     publishDir "${params.output_dir}/output", mode: params.publish_mode

@@ -1,4 +1,4 @@
-process SPLIT_CUSTOM_FAMILIES {
+process split_custom_families {
     tag "custom_families"
     label 'py_light'
     publishDir "${params.output_dir}/output", mode: params.publish_mode, pattern: "*.tab"

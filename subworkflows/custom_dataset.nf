@@ -1,4 +1,4 @@
-include { INGEST_CUSTOM_ANNOTATIONS } from '../modules/local/ingest_custom_annotations'
+include { ingest_custom_annotations } from '../modules/local/ingest_custom_annotations'
 
 workflow CUSTOM_DATASET {
     take:
@@ -8,19 +8,19 @@ workflow CUSTOM_DATASET {
     ch_base_annotations
 
     main:
-    INGEST_CUSTOM_ANNOTATIONS(
+    ingest_custom_annotations(
         ch_custom_fastas,
         ch_custom_metadata,
         ch_custom_schema,
         ch_base_annotations
     )
 
-    ch_tabs = INGEST_CUSTOM_ANNOTATIONS.out.tab
-        .mix(INGEST_CUSTOM_ANNOTATIONS.out.dataset_info)
-        .mix(INGEST_CUSTOM_ANNOTATIONS.out.metadata_schema)
+    ch_tabs = ingest_custom_annotations.out.tab
+        .mix(ingest_custom_annotations.out.dataset_info)
+        .mix(ingest_custom_annotations.out.metadata_schema)
 
     emit:
-    annotations_tab = INGEST_CUSTOM_ANNOTATIONS.out.tab
-    fragment_ids    = INGEST_CUSTOM_ANNOTATIONS.out.fragment_ids
+    annotations_tab = ingest_custom_annotations.out.tab
+    fragment_ids    = ingest_custom_annotations.out.fragment_ids
     all_tabs        = ch_tabs
 }

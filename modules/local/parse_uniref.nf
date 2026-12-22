@@ -1,4 +1,4 @@
-process PARSE_UNIREF {
+process parse_uniref {
     tag "uniref${tier}"
     label 'py_xml'
 

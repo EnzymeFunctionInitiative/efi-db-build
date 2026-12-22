@@ -1,4 +1,4 @@
-process SEQDB_DIAMOND {
+process seqdb_diamond {
     tag "${prefix}"
     label 'seqdb_mt'
     label 'diamond'

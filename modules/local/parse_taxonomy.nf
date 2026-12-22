@@ -1,4 +1,4 @@
-process PARSE_TAXONOMY {
+process parse_taxonomy {
     tag "taxonomy"
     label 'py_xml'
     publishDir "${params.output_dir}/output", mode: params.publish_mode

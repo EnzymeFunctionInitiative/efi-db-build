@@ -1,4 +1,4 @@
-process FILTER_IDMAPPING {
+process filter_idmapping {
     tag "idmapping"
     label 'py_light'
     publishDir "${params.output_dir}/output", mode: params.publish_mode
