@@ -1,0 +1,288 @@
+{
+  "schema_version": 2,
+  "defaults": {
+    "accession_max_len": 10
+  },
+  "tables": {
+    "annotations": {
+      "file": "annotations.tab",
+      "category": "core",
+      "columns": [
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})", "primary_key": true},
+        {"name": "swissprot_status", "type": "BOOL"},
+        {"name": "is_fragment", "type": "BOOL"},
+        {"name": "seq_len", "type": "INT"},
+        {"name": "taxonomy_id", "type": "INT"},
+        {"name": "metadata", "type": "TEXT"}
+      ],
+      "indexes": [
+        {"name": "uniprot_accession_idx", "columns": ["accession"]},
+        {"name": "swissprot_status_idx", "columns": ["swissprot_status"]},
+        {"name": "is_fragment_idx", "columns": ["is_fragment"]},
+        {"name": "taxonomy_id_idx", "columns": ["taxonomy_id"]}
+      ]
+    },
+    "taxonomy": {
+      "file": "taxonomy.tab",
+      "category": "taxonomy",
+      "columns": [
+        {"name": "taxonomy_id", "type": "INTEGER"},
+        {"name": "domain", "type": "VARCHAR(25)"},
+        {"name": "kingdom", "type": "VARCHAR(25)"},
+        {"name": "phylum", "type": "VARCHAR(30)"},
+        {"name": "class", "type": "VARCHAR(25)"},
+        {"name": "tax_order", "type": "VARCHAR(30)"},
+        {"name": "family", "type": "VARCHAR(25)"},
+        {"name": "genus", "type": "VARCHAR(40)"},
+        {"name": "species", "type": "VARCHAR(50)"}
+      ],
+      "indexes": [
+        {"name": "tax_id_index", "columns": ["taxonomy_id"]},
+        {"name": "domain_index", "columns": ["domain"]},
+        {"name": "kingdom_index", "columns": ["kingdom"]},
+        {"name": "phylum_index", "columns": ["phylum"]},
+        {"name": "class_index", "columns": ["class"]},
+        {"name": "tax_order_index", "columns": ["tax_order"]},
+        {"name": "family_index", "columns": ["family"]},
+        {"name": "genus_index", "columns": ["genus"]},
+        {"name": "species_index", "columns": ["species"]}
+      ]
+    },
+    "uniref": {
+      "file": "uniref.tab",
+      "category": "uniref",
+      "columns": [
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "uniref50_seed", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "uniref90_seed", "type": "VARCHAR(${accession_max_len})"}
+      ],
+      "indexes": [
+        {"name": "uniref_accession_Index", "columns": ["accession"]},
+        {"name": "uniref50_seed_Index", "columns": ["uniref50_seed"]},
+        {"name": "uniref90_seed_Index", "columns": ["uniref90_seed"]}
+      ]
+    },
+    "colors": {
+      "file": "colors.tab",
+      "category": "core",
+      "columns": [
+        {"name": "cluster", "type": "INTEGER", "primary_key": true},
+        {"name": "color", "type": "VARCHAR(7)"}
+      ],
+      "indexes": []
+    },
+    "idmapping": {
+      "file": "idmapping.tab",
+      "category": "idmapping",
+      "columns": [
+        {"name": "uniprot_id", "type": "VARCHAR(${idmapping_acc_len})"},
+        {"name": "foreign_id_type", "type": "VARCHAR(15)"},
+        {"name": "foreign_id", "type": "VARCHAR(20)"}
+      ],
+      "indexes": [
+        {"name": "uniprot_id_Index", "columns": ["uniprot_id"]},
+        {"name": "foreign_id_Index", "columns": ["foreign_id"]}
+      ]
+    },
+    "version": {
+      "file": null,
+      "category": "core",
+      "columns": [
+        {"name": "db_version", "type": "INTEGER"}
+      ],
+      "indexes": [],
+      "static_inserts": [
+        "INSERT INTO version VALUES (2);"
+      ]
+    },
+    "PFAM": {
+      "file": "PFAM.tab",
+      "category": "family",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "PFAM_ID_Index", "columns": ["id"]},
+        {"name": "PFAM_Accession_Index", "columns": ["accession"]}
+      ]
+    },
+    "TIGRFAMs": {
+      "file": "NCBIFAM.tab",
+      "category": "family",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "TIGRFAMs_ID_Index", "columns": ["id"]},
+        {"name": "TIGRFAMs_Accession_Index", "columns": ["accession"]}
+      ]
+    },
+    "GENE3D": {
+      "file": "CATHGENE3D.tab",
+      "category": "family",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "GENE3D_ID_Index", "columns": ["id"]},
+        {"name": "GENE3D_Accession_Index", "columns": ["accession"]}
+      ]
+    },
+    "SSF": {
+      "file": "SSF.tab",
+      "category": "family",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "SSF_ID_Index", "columns": ["id"]},
+        {"name": "SSF_Accession_Index", "columns": ["accession"]}
+      ]
+    },
+    "INTERPRO": {
+      "file": "INTERPRO.tab",
+      "category": "family",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"},
+        {"name": "family_type", "type": "VARCHAR(22)"},
+        {"name": "parent", "type": "VARCHAR(10)"},
+        {"name": "is_leaf", "type": "BOOLEAN"}
+      ],
+      "indexes": [
+        {"name": "INTERPRO_ID_Index", "columns": ["id"]},
+        {"name": "INTERPRO_Accession_Index", "columns": ["accession"]}
+      ]
+    },
+    "family_accession": {
+      "file": "family_accession.tab",
+      "category": "family_unified",
+      "columns": [
+        {"name": "family_id", "type": "VARCHAR(24)"},
+        {"name": "accession", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "end", "type": "INTEGER"},
+        {"name": "db_type", "type": "VARCHAR(16)"}
+      ],
+      "indexes": [
+        {"name": "fam_acc_family_Index", "columns": ["family_id"]},
+        {"name": "fam_acc_accession_Index", "columns": ["accession"]},
+        {"name": "fam_acc_db_type_Index", "columns": ["db_type"]}
+      ]
+    },
+    "interpro_meta": {
+      "file": "interpro_meta.tab",
+      "category": "family_unified",
+      "columns": [
+        {"name": "family_id", "type": "VARCHAR(10)", "primary_key": true},
+        {"name": "family_type", "type": "VARCHAR(22)"},
+        {"name": "parent", "type": "VARCHAR(10)"},
+        {"name": "is_leaf", "type": "BOOLEAN"}
+      ],
+      "indexes": [
+        {"name": "interpro_meta_parent_Index", "columns": ["parent"]}
+      ]
+    },
+    "family_info": {
+      "file": "family_info.tab",
+      "category": "counts",
+      "columns": [
+        {"name": "family", "type": "VARCHAR(24)", "primary_key": true},
+        {"name": "short_name", "type": "VARCHAR(50)"},
+        {"name": "long_name", "type": "VARCHAR(255)"},
+        {"name": "num_members", "type": "INTEGER"},
+        {"name": "num_uniref50_members", "type": "INTEGER"},
+        {"name": "num_uniref90_members", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "family_Index", "columns": ["family"]}
+      ]
+    },
+    "PFAM_clans": {
+      "file": "PFAM_clans.tab",
+      "category": "counts",
+      "columns": [
+        {"name": "pfam_id", "type": "VARCHAR(24)"},
+        {"name": "clan_id", "type": "VARCHAR(24)"}
+      ],
+      "indexes": [
+        {"name": "clan_id_Index", "columns": ["clan_id"]}
+      ]
+    },
+    "ena": {
+      "file": "ena.tab",
+      "category": "optional",
+      "columns": [
+        {"name": "ID", "type": "VARCHAR(20)"},
+        {"name": "AC", "type": "VARCHAR(${accession_max_len})"},
+        {"name": "NUM", "type": "INTEGER"},
+        {"name": "TYPE", "type": "BOOL"},
+        {"name": "DIRECTION", "type": "BOOL"},
+        {"name": "start", "type": "INTEGER"},
+        {"name": "stop", "type": "INTEGER"}
+      ],
+      "indexes": [
+        {"name": "ena_acnum_Index", "columns": ["AC", "NUM"]},
+        {"name": "ena_ID_Index", "columns": ["ID"]}
+      ]
+    },
+    "proteome": {
+      "file": "proteomes.tab",
+      "category": "optional",
+      "columns": [
+        {"name": "proteome_id", "type": "VARCHAR(20)"},
+        {"name": "uniprot_id", "type": "VARCHAR(${accession_max_len})"}
+      ],
+      "indexes": [
+        {"name": "proteome_id_Index", "columns": ["proteome_id"]},
+        {"name": "uniprot_id_Index", "columns": ["uniprot_id"]}
+      ]
+    },
+    "pdbhits": {
+      "file": "pdb.tab",
+      "category": "optional",
+      "columns": [
+        {"name": "ACC", "type": "VARCHAR(${accession_max_len})", "primary_key": true},
+        {"name": "PDB", "type": "VARCHAR(4)"},
+        {"name": "e", "type": "VARCHAR(20)"}
+      ],
+      "indexes": [
+        {"name": "pdbhits_ACC_Index", "columns": ["ACC"]}
+      ]
+    },
+    "metadata_schema": {
+      "file": "metadata_schema.tab",
+      "category": "custom",
+      "columns": [
+        {"name": "json_key", "type": "VARCHAR(64)", "primary_key": true},
+        {"name": "display_name", "type": "VARCHAR(128)"},
+        {"name": "value_type", "type": "VARCHAR(16)"},
+        {"name": "is_list", "type": "BOOLEAN"}
+      ],
+      "indexes": []
+    },
+    "dataset_info": {
+      "file": "dataset_info.tab",
+      "category": "custom",
+      "columns": [
+        {"name": "info_key", "type": "VARCHAR(64)", "primary_key": true},
+        {"name": "info_value", "type": "VARCHAR(255)"}
+      ],
+      "indexes": []
+    }
+  }
+}

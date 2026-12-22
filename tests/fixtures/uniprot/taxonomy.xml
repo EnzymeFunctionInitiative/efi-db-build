@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<taxonSet>
+  <taxon scientificName="Escherichia coli" taxId="562" rank="species" taxonomicDivision="PRO" geneticCode="11">
+    <lineage>
+      <taxon scientificName="Bacteria" taxId="2" rank="domain"/>
+      <taxon scientificName="Pseudomonadota" taxId="1224" rank="phylum"/>
+      <taxon scientificName="Escherichia" taxId="561" rank="genus"/>
+    </lineage>
+  </taxon>
+</taxonSet>

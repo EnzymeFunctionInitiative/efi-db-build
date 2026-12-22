@@ -1,0 +1,198 @@
+"""Streaming parser for ENA/NCBI taxonomy.xml -> taxonomy.tab."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .io_utils import (
+    clear_xml_element,
+    iterparse_xml,
+    open_binary_read,
+    open_text_write,
+    strip_xml_ns,
+)
+
+
+@dataclass
+class TaxonNode:
+    rank: str = ""
+    name: str = ""
+    division: str = ""
+    lineage: dict[str, str] = field(default_factory=dict)
+
+
+def get_descendent_rank(rank: str) -> str:
+    """Infer child rank from parent rank when child lacks an explicit rank attribute.
+
+    # LEGACY_FIX: undefined-rank-guard — Legacy Perl passed undef $rank into
+    # string comparisons emitting millions of warnings to stderr.
+    """
+    if not rank:
+        return ""
+    mapping = {
+        "genus": "species",
+        "family": "genus",
+        "order": "family",
+        "class": "order",
+        "phylum": "class",
+        "kingdom": "phylum",
+        "domain": "kingdom",
+        "superkingdom": "kingdom",
+    }
+    return mapping.get(rank, rank)
+
+
+def format_taxonomy_row(tax_id: str, node: TaxonNode) -> list[str]:
+    """Format one 9-column taxonomy.tab row."""
+    superkingdom = (
+        node.lineage.get("domain")
+        or node.lineage.get("superkingdom")
+        or node.lineage.get("acellular root")
+        or "NA"
+    )
+    kingdom = node.lineage.get("kingdom") or "NA"
+    if kingdom == "NA" and superkingdom != "NA":
+        kingdom = f"NA-{superkingdom}"
+
+    return [
+        tax_id,
+        superkingdom,
+        kingdom,
+        node.lineage.get("phylum") or "NA",
+        node.lineage.get("class") or "NA",
+        node.lineage.get("order") or "NA",
+        node.lineage.get("family") or "NA",
+        node.lineage.get("genus") or "NA",
+        node.name or "NA",
+    ]
+
+
+def parse_taxonomy_xml(
+    input_path: str | Path,
+    output_path: str | Path,
+    include_root: bool = False,
+    sort_output: bool = True,
+) -> int:
+    """Stream taxonomy.xml[.gz] and write 9-column taxonomy.tab.
+
+    # LEGACY_FIX: root-node-skip-independent-of-verbose — Legacy Perl skipped
+    # taxa with empty <lineage> (such as root taxId=1) only when -verbose was
+    # enabled. Here inclusion is controlled explicitly by --include-root.
+    """
+    nodes: dict[str, TaxonNode] = {}
+
+    with open_binary_read(input_path) as bin_fh:
+        for _event, elem in iterparse_xml(bin_fh, events=("end",)):
+            if strip_xml_ns(elem.tag) != "taxon":
+                continue
+
+            # Only process top-level <taxon> elements (those inside <taxonSet>),
+            # not nested <taxon> elements inside <children> or <lineage>.
+            is_top_level = False
+            for child in elem:
+                ctag = strip_xml_ns(child.tag)
+                if ctag in {"children", "lineage"}:
+                    is_top_level = True
+                    break
+            if not is_top_level and elem.get("hidden") is None and elem.get("geneticCode") is None:
+                continue
+
+            tax_id = elem.get("taxId", "")
+            if not tax_id:
+                clear_xml_element(elem)
+                continue
+
+            rank = elem.get("rank", "")
+            tax_div = elem.get("taxonomicDivision", "")
+            tax_name = elem.get("scientificName", "")
+
+            lineage_elems = []
+            for child in elem:
+                ctag = strip_xml_ns(child.tag)
+                if ctag == "children":
+                    for cnode in child:
+                        if strip_xml_ns(cnode.tag) != "taxon":
+                            continue
+                        cid = cnode.get("taxId", "")
+                        if not cid:
+                            continue
+                        c_entry = nodes.setdefault(cid, TaxonNode())
+                        crank = cnode.get("rank", "")
+                        c_entry.rank = crank if crank else get_descendent_rank(rank)
+                        cname = cnode.get("scientificName", "")
+                        if cname:
+                            c_entry.name = cname
+                        if tax_div:
+                            c_entry.division = tax_div
+                elif ctag == "lineage":
+                    lineage_elems = [ln for ln in child if strip_xml_ns(ln.tag) == "taxon"]
+
+            if not lineage_elems and not include_root:
+                clear_xml_element(elem)
+                continue
+
+            node = nodes.setdefault(tax_id, TaxonNode())
+            if rank:
+                node.rank = rank
+            if tax_div:
+                node.division = tax_div
+            if tax_name:
+                node.name = tax_name
+
+            for lnode in lineage_elems:
+                lid = lnode.get("taxId", "")
+                ltype = lnode.get("rank", "")
+                if not ltype and lid in nodes:
+                    ltype = nodes[lid].rank
+                if ltype:
+                    lname = lnode.get("scientificName", "")
+                    node.lineage[ltype] = lname
+
+            clear_xml_element(elem)
+
+    if sort_output:
+        ordered_ids = sorted(
+            nodes.keys(),
+            key=lambda x: (0, int(x)) if x.isdigit() else (1, x),
+        )
+    else:
+        ordered_ids = list(nodes.keys())
+
+    written = 0
+    with open_text_write(output_path) as out_fh:
+        for tax_id in ordered_ids:
+            row = format_taxonomy_row(tax_id, nodes[tax_id])
+            out_fh.write("\t".join(row) + "\n")
+            written += 1
+
+    return written
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Parse taxonomy.xml into taxonomy.tab")
+    parser.add_argument("--input", required=True, help="Input taxonomy.xml or taxonomy.xml.gz")
+    parser.add_argument("--output", required=True, help="Output taxonomy.tab path")
+    parser.add_argument(
+        "--include-root",
+        action="store_true",
+        help="Include nodes with empty <lineage> (legacy excluded when -verbose was set)",
+    )
+    parser.add_argument("--no-sort", action="store_true", help="Do not sort output by taxId")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    parse_taxonomy_xml(
+        input_path=args.input,
+        output_path=args.output,
+        include_root=args.include_root,
+        sort_output=not args.no_sort,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

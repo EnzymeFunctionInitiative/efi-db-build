@@ -1,0 +1,52 @@
+{
+  "dataset_name": "proprietary_example",
+  "id_column": "accession",
+  "core_columns": {
+    "status_col": "reviewed",
+    "is_fragment_col": "is_fragment",
+    "taxonomy_id_col": "tax_id"
+  },
+  "fields": [
+    {
+      "source_col": "description",
+      "json_key": "d",
+      "display_name": "Description",
+      "type": "str",
+      "is_list": false,
+      "xgmml_escape": true
+    },
+    {
+      "source_col": "organism",
+      "json_key": "o",
+      "display_name": "Organism",
+      "type": "str",
+      "is_list": false,
+      "xgmml_escape": true
+    },
+    {
+      "source_col": "ec_numbers",
+      "json_key": "ec",
+      "display_name": "EC",
+      "type": "str",
+      "is_list": false,
+      "xgmml_escape": true
+    },
+    {
+      "source_col": "project_tags",
+      "json_key": "ptags",
+      "display_name": "Proprietary Project Tags",
+      "type": "array",
+      "is_list": true,
+      "list_delim": ";",
+      "xgmml_escape": true
+    },
+    {
+      "source_col": "assay_score",
+      "json_key": "ascore",
+      "display_name": "Assay Activity Score",
+      "type": "float",
+      "is_list": false,
+      "xgmml_escape": false
+    }
+  ]
+}
