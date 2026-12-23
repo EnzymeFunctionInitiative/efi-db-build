@@ -1,0 +1,6 @@
+# ENA database manifest
+# Format: <type> <relative_path>
+
+dir  /pub/databases/ena/sequence/con-std_latest
+dir  /pub/databases/ena/wgs/public
+dir  /pub/databases/ena/wgs/suppressed
