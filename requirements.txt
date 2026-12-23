@@ -1,0 +1,9 @@
+# Python runtime dependencies for efi-db-build virtual environments.
+# Install from the repository root:
+#   python3 -m venv .venv
+#   .venv/bin/pip install -r requirements.txt
+biopython>=1.80
+lmdb>=1.4
+lxml>=4.9
+pyyaml>=6.0
+-e ./python

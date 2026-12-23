@@ -10,11 +10,12 @@ requires-python = ">=3.10"
 dependencies = [
     "biopython>=1.80",
     "lmdb>=1.4",
+    "lxml>=4.9",
     "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
-fast = ["lxml>=4.9", "orjson>=3.9"]
+fast = ["orjson>=3.9"]
 dev = ["pytest>=7.0"]
 
 [project.scripts]

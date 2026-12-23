@@ -252,7 +252,7 @@ def iterparse_xml(
     return iter(_stdlib_et.iterparse(binary_stream, events=events))
 
 
-def clear_xml_element(elem: Any) -> None:
+def clear_xml_element(elem: Any, root: Any | None = None) -> None:
     """
     Release memory for processed XML elements during streaming iterparse.
 
@@ -260,16 +260,24 @@ def clear_xml_element(elem: Any) -> None:
     ----------
         elem
             Processed XML element whose children and preceding siblings can be freed
+        root
+            Optional root XML element cleared under stdlib ElementTree so completed
+            top-level children do not accumulate in RAM
     """
     elem.clear()
 
-    if _lxml_etree is not None:
+    if _lxml_etree is not None and hasattr(elem, "getprevious"):
         # Prune already-consumed sibling elements in lxml to keep RAM flat on multi-GB XML
         while elem.getprevious() is not None:
             parent = elem.getparent()
             if parent is None:
                 break
             del parent[0]
+    elif root is not None:
+        # Stdlib ElementTree lacks parent pointers; clear root's child list so finished
+        # top-level elements do not accumulate in RAM (never called on lxml, where
+        # root.clear() would destroy buffered sibling nodes)
+        root.clear()
 
 
 def xgmml_sanitize(text: str, strip_brackets: bool = False) -> str:

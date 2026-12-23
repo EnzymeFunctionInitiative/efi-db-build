@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import xml.etree.ElementTree as et
 from pathlib import Path
+from unittest import mock
 
+from efi_db_build import io_utils
 from efi_db_build.merge_uniref import merge_uniref_tables
 from efi_db_build.parse_uniref import parse_uniref_xml
 
@@ -111,6 +114,82 @@ class TestUniRef(unittest.TestCase):
                     "A1XQY1\tA1XQY1\t",
                     "A2A6Q5\t\tA2A6Q5",
                 ],
+            )
+
+    def test_clear_xml_element_stdlib_clears_root(self) -> None:
+        root = et.Element("UniRef50")
+        for idx in range(5):
+            child = et.SubElement(root, "entry", id=f"UniRef50_P{idx:05d}")
+            et.SubElement(child, "sequence").text = "MKTL"
+            io_utils.clear_xml_element(child, root=root)
+
+        with mock.patch.object(io_utils, "_lxml_etree", None):
+            extra = et.SubElement(root, "entry", id="UniRef50_P99999")
+            et.SubElement(extra, "sequence").text = "AAAA"
+            io_utils.clear_xml_element(extra, root=root)
+            self.assertEqual(len(root), 0)
+
+    def test_parse_uniref_multichunk_both_backends(self) -> None:
+        # Generate >64 KB XML so iterparse crosses multiple 16 KB read buffers
+        entries = []
+        for idx in range(300):
+            acc = f"P{idx:05d}"
+            mem = f"M{idx:05d}"
+            entries.append(
+                f'  <entry id="UniRef50_{acc}">\n'
+                f"    <representativeMember>\n"
+                f'      <dbReference type="UniProtKB ID" id="{acc}_TEST">\n'
+                f'        <property type="UniProtKB accession" value="{acc}"/>\n'
+                f"      </dbReference>\n"
+                f'      <sequence length="40">{"MKTL" * 10}</sequence>\n'
+                f"    </representativeMember>\n"
+                f"    <member>\n"
+                f'      <dbReference type="UniProtKB ID" id="{mem}_TEST">\n'
+                f'        <property type="UniProtKB accession" value="{mem}"/>\n'
+                f"      </dbReference>\n"
+                f"    </member>\n"
+                f"  </entry>\n"
+            )
+        xml_text = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<UniRef50 xmlns="http://uniprot.org/uniref">\n'
+            + "".join(entries)
+            + "</UniRef50>\n"
+        )
+        self.assertGreater(len(xml_text.encode("utf-8")), 65536)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            xml_p = td_p / "large_ur50.xml"
+            xml_p.write_text(xml_text, encoding="utf-8")
+
+            n_default = parse_uniref_xml(
+                xml_p,
+                td_p / "def.list",
+                td_p / "def.tab",
+                td_p / "def.fasta",
+            )
+            with mock.patch.object(io_utils, "_lxml_etree", None):
+                n_stdlib = parse_uniref_xml(
+                    xml_p,
+                    td_p / "std.list",
+                    td_p / "std.tab",
+                    td_p / "std.fasta",
+                )
+
+            self.assertEqual(n_default, 300)
+            self.assertEqual(n_stdlib, 300)
+            self.assertEqual(
+                (td_p / "def.list").read_text(encoding="utf-8"),
+                (td_p / "std.list").read_text(encoding="utf-8"),
+            )
+            self.assertEqual(
+                (td_p / "def.tab").read_text(encoding="utf-8"),
+                (td_p / "std.tab").read_text(encoding="utf-8"),
+            )
+            self.assertEqual(
+                (td_p / "def.fasta").read_text(encoding="utf-8"),
+                (td_p / "std.fasta").read_text(encoding="utf-8"),
             )
 
 

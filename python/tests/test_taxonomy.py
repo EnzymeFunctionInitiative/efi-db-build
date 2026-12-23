@@ -5,7 +5,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from efi_db_build import io_utils
 from efi_db_build.parse_taxonomy import parse_taxonomy_xml
 
 TAX_XML = """\
@@ -86,6 +88,26 @@ class TestTaxonomy(unittest.TestCase):
             root_lines = out_with_root.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(root_lines), 6)
             self.assertEqual(root_lines[0], "1\tNA\tNA\tNA\tNA\tNA\tNA\tNA\troot")
+
+    def test_stdlib_elementtree_fallback_matches_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            xml_p = td_p / "tax.xml"
+            xml_p.write_text(TAX_XML, encoding="utf-8")
+
+            def_out = td_p / "def.tab"
+            std_out = td_p / "std.tab"
+
+            n_def = parse_taxonomy_xml(xml_p, def_out, include_root=False)
+            with mock.patch.object(io_utils, "_lxml_etree", None):
+                n_std = parse_taxonomy_xml(xml_p, std_out, include_root=False)
+
+            self.assertEqual(n_def, 5)
+            self.assertEqual(n_std, 5)
+            self.assertEqual(
+                def_out.read_text(encoding="utf-8"),
+                std_out.read_text(encoding="utf-8"),
+            )
 
 
 if __name__ == "__main__":

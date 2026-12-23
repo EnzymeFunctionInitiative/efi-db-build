@@ -209,11 +209,14 @@ def parse_taxonomy_xml(
         Total number of rows written to ``output_path``
     """
     nodes: dict[str, TaxonNode] = {}
+    root = None
     depth = 0
 
     with open_binary_read(input_path) as bin_fh:
         for event, elem in iterparse_xml(bin_fh, events=("start", "end")):
             if event == "start":
+                if root is None:
+                    root = elem
                 depth += 1
                 continue
 
@@ -227,7 +230,7 @@ def parse_taxonomy_xml(
 
             tax_id = elem.get("taxId", "")
             if not tax_id:
-                clear_xml_element(elem)
+                clear_xml_element(elem, root=root)
                 continue
 
             raw_rank = elem.get("rank", "")
@@ -264,7 +267,7 @@ def parse_taxonomy_xml(
                     ]
 
             if not lineage_elems and not include_root:
-                clear_xml_element(elem)
+                clear_xml_element(elem, root=root)
                 continue
 
             node = nodes.setdefault(tax_id, TaxonNode())
@@ -284,7 +287,7 @@ def parse_taxonomy_xml(
                     lname = lnode.get("scientificName", "")
                     node.lineage[sys.intern(ltype)] = sys.intern(lname)
 
-            clear_xml_element(elem)
+            clear_xml_element(elem, root=root)
 
     if sort_output:
         ordered_ids = sorted(

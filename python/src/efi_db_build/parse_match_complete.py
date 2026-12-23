@@ -336,7 +336,14 @@ def parse_match_complete(
         )
 
         with open_binary_read(xml_path) as bin_fh:
-            for _event, elem in iterparse_xml(bin_fh, events=("end",)):
+            root = None
+
+            for event, elem in iterparse_xml(bin_fh, events=("start", "end")):
+                if event == "start":
+                    if root is None:
+                        root = elem
+                    continue
+
                 if strip_xml_ns(elem.tag) != "protein":
                     continue
 
@@ -409,7 +416,7 @@ def parse_match_complete(
                                         f"{family_id}\t{accession}\t{start}\t{end}\t{dbname}\n",
                                     )
 
-                clear_xml_element(elem)
+                clear_xml_element(elem, root=root)
 
     if match_names_path:
         with open_text_write(match_names_path) as nfh:
