@@ -18,13 +18,13 @@ Nextflow DSL2 (`>=24.04.0`) + Python (`>=3.10`) database build pipeline for the 
 
 ### Environment Setup (`env.sh`)
 
-The pipeline does not load environment modules (`module load`) internally and expects dependencies (`nextflow >= 24.04.0`, `python3 >= 3.10` with packages from `python/pyproject.toml` such as `biopython` and `lmdb`, plus whichever sequence DB tools are enabled in `--seqdb_backends`: `formatdb`, `makeblastdb`, `diamond`, `mmseqs`) to be available on `PATH`.
+The pipeline does not load environment modules (`module load`) internally and expects dependencies (`nextflow >= 24.04.0`, `python3 >= 3.10` with packages from `requirements.txt` / `python/pyproject.toml` such as `biopython`, `lmdb`, `lxml`, and `pyyaml`, plus whichever sequence DB tools are enabled in `--seqdb_backends`: `formatdb`, `makeblastdb`, `diamond`, `mmseqs`) to be available on `PATH`.
 
 Create a virtual environment and copy [env.sh.example](env.sh.example) to `env.sh` (both `.venv/` and `env.sh` are gitignored), customize it for your cluster or workstation, and source it before running Nextflow:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e ./python
+.venv/bin/pip install -r requirements.txt
 cp env.sh.example env.sh
 # edit env.sh with your site's module load / PATH / venv activation commands
 source env.sh

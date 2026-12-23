@@ -103,7 +103,7 @@ def _sort_map_by_member(
     sort_mem: str = "2G",
 ) -> None:
     """
-    Sort a 2-column ``(rep, member)`` map by member accession (col 2, then col 1).
+    Sort a 2-column ``(rep, member)`` map stably by member accession (column 2).
 
     Parameters
     ----------
@@ -118,13 +118,15 @@ def _sort_map_by_member(
     """
     env = os.environ.copy()
     env["LC_ALL"] = "C"
+    env["TMPDIR"] = str(tmpdir)
 
+    # Preserve input order (-s) so _iter_dedup_sorted_pairs keeps the last-seen rep per member
     cmd = [
         "sort",
         "-t",
         "\t",
         "-k2,2",
-        "-k1,1",
+        "-s",
         "-S",
         sort_mem,
         "-T",

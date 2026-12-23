@@ -196,7 +196,14 @@ def parse_uniref_xml(
         map_fh = stack.enter_context(open_text_write(out_map_path))
         bin_fh = stack.enter_context(open_binary_read(xml_path))
 
-        for _event, elem in iterparse_xml(bin_fh, events=("end",)):
+        root = None
+
+        for event, elem in iterparse_xml(bin_fh, events=("start", "end")):
+            if event == "start":
+                if root is None:
+                    root = elem
+                continue
+
             if strip_xml_ns(elem.tag) != "entry":
                 continue
 
@@ -207,12 +214,12 @@ def parse_uniref_xml(
                     break
 
             if rep_elem is None:
-                clear_xml_element(elem)
+                clear_xml_element(elem, root=root)
                 continue
 
             rep_acc = _extract_rep_accession(rep_elem)
             if not rep_acc:
-                clear_xml_element(elem)
+                clear_xml_element(elem, root=root)
                 continue
 
             if strip_rep_isoform:
@@ -222,7 +229,7 @@ def parse_uniref_xml(
             if seq_stream is not None:
                 seq_text = _extract_rep_sequence(rep_elem)
                 if not seq_text:
-                    clear_xml_element(elem)
+                    clear_xml_element(elem, root=root)
                     continue
 
             for m_acc in _extract_member_accessions(elem):
@@ -234,7 +241,7 @@ def parse_uniref_xml(
 
             list_fh.write(f"{rep_acc}\n")
             entries_written += 1
-            clear_xml_element(elem)
+            clear_xml_element(elem, root=root)
 
     return entries_written
 

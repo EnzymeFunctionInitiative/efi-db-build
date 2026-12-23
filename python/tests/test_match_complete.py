@@ -5,7 +5,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from efi_db_build import io_utils
 from efi_db_build.parse_match_complete import parse_match_complete
 
 SAMPLE_MATCH_XML = """\
@@ -105,6 +107,56 @@ class TestParseMatchComplete(unittest.TestCase):
             mn_lines = mnames.read_text(encoding="utf-8").splitlines()
             self.assertIn("NCBIFAM\tTIGR01821\ttigr_test_name", mn_lines)
             self.assertIn("PFAM\tPF00155\tAminotran_1_2", mn_lines)
+
+    def test_stdlib_elementtree_fallback_matches_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            xml_p = td_p / "match.xml"
+            xml_p.write_text(SAMPLE_MATCH_XML, encoding="utf-8")
+            entry_p = td_p / "entry.list"
+            entry_p.write_text(ENTRY_LIST, encoding="utf-8")
+            tree_p = td_p / "tree.txt"
+            tree_p.write_text(TREE_TXT, encoding="utf-8")
+
+            def_dir = td_p / "def_out"
+            std_dir = td_p / "std_out"
+
+            n_def = parse_match_complete(
+                xml_path=xml_p,
+                entry_list_path=entry_p,
+                tree_path=tree_p,
+                output_dir=def_dir,
+                family_accession_path=def_dir / "family_accession.tab",
+                interpro_meta_path=def_dir / "interpro_meta.tab",
+                match_names_path=def_dir / "match_names.tsv",
+                lcn_mode="all",
+            )
+            with mock.patch.object(io_utils, "_lxml_etree", None):
+                n_std = parse_match_complete(
+                    xml_path=xml_p,
+                    entry_list_path=entry_p,
+                    tree_path=tree_p,
+                    output_dir=std_dir,
+                    family_accession_path=std_dir / "family_accession.tab",
+                    interpro_meta_path=std_dir / "interpro_meta.tab",
+                    match_names_path=std_dir / "match_names.tsv",
+                    lcn_mode="all",
+                )
+
+            self.assertEqual(n_def, 1)
+            self.assertEqual(n_std, 1)
+            for fname in (
+                "PFAM.tab",
+                "NCBIFAM.tab",
+                "INTERPRO.tab",
+                "family_accession.tab",
+                "interpro_meta.tab",
+                "match_names.tsv",
+            ):
+                self.assertEqual(
+                    (def_dir / fname).read_text(encoding="utf-8"),
+                    (std_dir / fname).read_text(encoding="utf-8"),
+                )
 
 
 if __name__ == "__main__":
