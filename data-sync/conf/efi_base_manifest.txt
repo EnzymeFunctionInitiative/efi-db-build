@@ -1,0 +1,23 @@
+# Base EFI tools database manifest (everything except ENA)
+# Format: <type> <relative_path>
+
+file /pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.dat.gz
+file /pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz
+file /pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_trembl.dat.gz
+file /pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_trembl.fasta.gz
+file /pub/databases/uniprot/current_release/knowledgebase/idmapping/idmapping.dat.gz
+file /pub/databases/uniprot/current_release/uniref/uniref50/uniref50.xml.gz
+file /pub/databases/uniprot/current_release/uniref/uniref90/uniref90.xml.gz
+file /pub/databases/uniprot/current_release/uniref/uniref100/uniref100.xml.gz
+
+file /pub/databases/alphafold/accession_ids.csv
+
+file /pub/databases/interpro/current_release/entry.list
+file /pub/databases/interpro/current_release/match_complete.xml.gz
+file /pub/databases/interpro/current_release/names.dat
+file /pub/databases/interpro/current_release/ParentChildTreeFile.txt
+file /pub/databases/interpro/current_release/short_names.dat
+
+file /pub/databases/Pfam/current_release/Pfam-A.class.tsv.gz
+
+file /pub/databases/taxonomy/taxonomy.xml.gz
